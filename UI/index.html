@@ -192,6 +192,18 @@
                   <span class="shadow-badge">Style Violations: <strong id="shadow-telemetry-violations">0</strong></span>
                 </div>
               </div>
+              <div class="shadow-section" id="shadow-session-card">
+                <div class="shadow-section-label">Agent Session & Compaction</div>
+                <div class="shadow-badges-row" id="shadow-session-badges">
+                  <span class="shadow-badge">Active GM: <strong id="session-active-status">Stateless / Idle</strong></span>
+                  <span class="shadow-badge">Shadow: <strong id="session-shadow-status">Stateless / Idle</strong></span>
+                </div>
+                <div style="margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button id="session-compact-btn" type="button" class="action-btn" title="Compact active sessions and rehydrate Cold-Start Working Set">🗜️ Compact Now</button>
+                  <button id="session-reset-btn" type="button" class="action-btn" title="Reset persisted agent sessions for this campaign">🔄 Reset Sessions</button>
+                </div>
+                <div id="session-action-feedback" class="shadow-hint" style="margin-top: 6px;"></div>
+              </div>
               <div class="shadow-section">
                 <div class="shadow-section-label">Inter-Agent Channel (<code>agent_channel.md</code>)</div>
                 <div id="shadow-channel-feed" class="shadow-channel-feed">
@@ -521,6 +533,10 @@
             Model Target:
             <select id="gemini-model-select">
               <option value="local-antigravity" selected>Local Antigravity (Engine Default / Env Key)</option>
+              <option value="opencode">OpenCode CLI (Local Session)</option>
+              <option value="claude-code">Claude Code CLI (Local Session)</option>
+              <option value="orca">Orca CLI (Local Session)</option>
+              <option value="gemini-cli">Gemini CLI (Local Session)</option>
               <option value="openrouter/anthropic/claude-3.5-sonnet">OpenRouter: Claude 3.5 Sonnet</option>
               <option value="openrouter/google/gemini-2.5-flash">OpenRouter: Gemini 2.5 Flash</option>
               <option value="openrouter/meta-llama/llama-3.3-70b-instruct">OpenRouter: Llama 3.3 70B Instruct</option>

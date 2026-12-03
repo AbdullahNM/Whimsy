@@ -49,6 +49,18 @@ from ENGINE.pacing_controller import (
 )
 from ENGINE.style_contract import StyleContractValidator
 from ENGINE.transaction_manager import TransactionManager, TransactionError
+from ENGINE.session_adapters import (
+    SessionAdapterError,
+    ProviderUnavailableError,
+    SessionTimeoutError,
+    is_session_provider,
+    list_providers,
+)
+from ENGINE.session_runtime import (
+    SessionRuntime,
+    load_campaign_session_settings,
+    validate_and_resolve_paths,
+)
 
 PORT = int(os.environ.get("ANTIGRAVITY_PORT", 8000))
 DEFAULT_BIND_HOST = os.environ.get("WHIMSY_HOST") or ("0.0.0.0" if os.path.exists("/.dockerenv") else "127.0.0.1")
@@ -494,6 +506,10 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                 "object": "list",
                 "data": [
                     {"id": "local-antigravity", "object": "model", "owned_by": "antigravity"},
+                    {"id": "opencode", "object": "model", "owned_by": "local-session"},
+                    {"id": "claude-code", "object": "model", "owned_by": "local-session"},
+                    {"id": "orca", "object": "model", "owned_by": "local-session"},
+                    {"id": "gemini-cli", "object": "model", "owned_by": "local-session"},
                     {"id": "openrouter/anthropic/claude-3.5-sonnet", "object": "model", "owned_by": "openrouter"},
                     {"id": "openrouter/google/gemini-2.5-flash", "object": "model", "owned_by": "openrouter"},
                     {"id": "fastrouter/openai/gpt-4o-mini", "object": "model", "owned_by": "fastrouter"},
@@ -533,6 +549,43 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                 return
             self._set_cors_headers(200)
             self.wfile.write(json.dumps(bundle).encode("utf-8"))
+        elif self.path.startswith("/api/sessions/providers") or self.path.startswith("/sessions/providers"):
+            if not self._authorize_request():
+                return
+            self._set_cors_headers(200)
+            self.wfile.write(json.dumps({"providers": list_providers()}).encode("utf-8"))
+        elif self.path.startswith("/api/sessions/status") or self.path.startswith("/sessions/status"):
+            if not self._authorize_request():
+                return
+            from urllib.parse import urlparse, parse_qs
+            query = parse_qs(urlparse(self.path).query)
+            campaign = query.get("campaign", [None])[0]
+            role = query.get("role", [None])[0]
+            req_root = query.get("root_dir", [None])[0]
+            try:
+                workspace_root, validated_campaign, _ = validate_and_resolve_paths(
+                    ROOT_DIR, campaign=campaign, requested_root_dir=req_root
+                )
+                runtime = self._get_session_runtime(workspace_root)
+                if validated_campaign and role:
+                    sess = runtime.get_session(validated_campaign, role)
+                    sessions = [sess] if sess else []
+                else:
+                    sessions = runtime.list_sessions(campaign_id=validated_campaign)
+            except PermissionError as e:
+                self._set_cors_headers(403)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            except ValueError as e:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            self._set_cors_headers(200)
+            self.wfile.write(json.dumps({
+                "campaign": validated_campaign,
+                "sessions": sessions,
+                "providers": list_providers()
+            }).encode("utf-8"))
         elif self.path.startswith("/telemetry") or self.path.startswith("/api/telemetry"):
             if not self._authorize_request():
                 return
@@ -825,11 +878,23 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
             # =============================================================
             assembler = PromptAssembler(workspace_root)
             system_prompt = assembler.build_system_prompt(campaign) if campaign else ""
+            self._last_session_info = None
+            payload_for_model = dict(payload)
+            payload_for_model["_defer_session_turn_count"] = True
 
-            response_text = self._call_model(
-                campaign, player_action, pacing, turn_num, payload,
-                system_prompt=system_prompt, outcome=outcome
-            )
+            try:
+                response_text = self._call_model(
+                    campaign, player_action, pacing, turn_num, payload_for_model,
+                    system_prompt=system_prompt, outcome=outcome
+                )
+            except SessionAdapterError as exc:
+                self._set_cors_headers(self._session_error_status(exc))
+                self.wfile.write(json.dumps(exc.to_dict()).encode("utf-8"))
+                return
+            except ValueError as exc:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": str(exc)}).encode("utf-8"))
+                return
 
             # =============================================================
             # STEP 3: VALIDATE (StyleContract + fourth-wall seal vs outcome)
@@ -882,10 +947,21 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                             + "\n\nRewrite the response resolving the player action while strictly complying with the style contract."
                         )
                         retry_prompt = current_prompt + remediation_instruction
-                        retry_response = self._call_model(
-                            campaign, player_action, pacing, turn_num, payload,
-                            system_prompt=retry_prompt, outcome=outcome
-                        )
+                        retry_payload = dict(payload_for_model)
+                        retry_payload["_remediation_note"] = remediation_instruction
+                        try:
+                            retry_response = self._call_model(
+                                campaign, player_action, pacing, turn_num, retry_payload,
+                                system_prompt=retry_prompt, outcome=outcome
+                            )
+                        except SessionAdapterError as exc:
+                            self._set_cors_headers(self._session_error_status(exc))
+                            self.wfile.write(json.dumps(exc.to_dict()).encode("utf-8"))
+                            return
+                        except ValueError as exc:
+                            self._set_cors_headers(400)
+                            self.wfile.write(json.dumps({"error": str(exc)}).encode("utf-8"))
+                            return
                         valid_b, vios_b, score_b = style_validator.validate_prose(
                             retry_response, outcome=outcome
                         )
@@ -1035,8 +1111,7 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
             except Exception as tel_err:
                 pass
 
-            self._set_cors_headers(200)
-            self.wfile.write(json.dumps({
+            resp_payload = {
                 "response": response_text,
                 "transaction_id": idempotency_token,
                 "idempotency_token": idempotency_token,
@@ -1051,7 +1126,29 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                 "progression_warning": progression_warning,
                 "committed": (tx_result is not None or committed_record is not None),
                 "outcome": outcome.to_dict()
-            }).encode("utf-8"))
+            }
+            if getattr(self, "_last_session_info", None):
+                sess_info = self._last_session_info
+                if sess_info.get("deferred"):
+                    try:
+                        runtime = self._get_session_runtime(workspace_root)
+                        updated_sess, did_compact = runtime.record_turn_and_maybe_compact(
+                            campaign_id=campaign or "template_campaign",
+                            role="active_gm",
+                            campaign_path=campaign_dir or workspace_root,
+                            provider=sess_info["session"]["provider"],
+                            compaction_interval_turns=payload.get("compaction_interval_turns"),
+                        )
+                        sess_info = {"session": updated_sess, "compacted": did_compact}
+                    except SessionAdapterError as exc:
+                        self._set_cors_headers(self._session_error_status(exc))
+                        self.wfile.write(json.dumps(exc.to_dict()).encode("utf-8"))
+                        return
+                resp_payload["session"] = sess_info.get("session")
+                resp_payload["compacted"] = sess_info.get("compacted", False)
+
+            self._set_cors_headers(200)
+            self.wfile.write(json.dumps(resp_payload).encode("utf-8"))
         elif self.path in ["/api/channel", "/api/channel/message"]:
             from ENGINE.agent_channel import AgentChannelManager
             content_len = int(self.headers.get("Content-Length", 0))
@@ -1173,6 +1270,55 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
             post_to_channel = bool(payload.get("post_to_channel", False))
             apply_recal = bool(payload.get("apply_recal", False))
             try:
+                workspace_root, validated_campaign, campaign_dir = validate_and_resolve_paths(
+                    ROOT_DIR,
+                    campaign=campaign or None,
+                    campaign_dir=payload.get("campaign_dir"),
+                    requested_root_dir=payload.get("root_dir"),
+                )
+            except PermissionError as e:
+                self._set_cors_headers(403)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            except ValueError as e:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                return
+            campaign = validated_campaign or "template_campaign"
+            provider = self._resolve_session_provider(payload, campaign_dir)
+            if provider:
+                try:
+                    runtime = self._get_session_runtime(workspace_root)
+                    shadow_prompt = self._build_shadow_prompt(campaign_dir or workspace_root, campaign, query)
+                    session_res = runtime.send_turn(
+                        campaign_id=campaign,
+                        role="shadow_narrator",
+                        campaign_path=campaign_dir or workspace_root,
+                        provider=provider,
+                        prompt=shadow_prompt,
+                        compaction_interval_turns=payload.get("compaction_interval_turns"),
+                    )
+                    self._set_cors_headers(200)
+                    self.wfile.write(json.dumps({
+                        "status": "success",
+                        "campaign_id": campaign,
+                        "query": query,
+                        "advice": session_res["response"],
+                        "session": session_res["session"],
+                        "compacted": session_res["compacted"],
+                    }).encode("utf-8"))
+                except SessionAdapterError as exc:
+                    self._set_cors_headers(self._session_error_status(exc))
+                    self.wfile.write(json.dumps(exc.to_dict()).encode("utf-8"))
+                except ValueError as e:
+                    self._set_cors_headers(400)
+                    self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+                except Exception as e:
+                    self._set_cors_headers(500)
+                    self.wfile.write(json.dumps({"error": f"Shadow consultation error: {str(e)}"}).encode("utf-8"))
+                return
+
+            try:
                 from ENGINE.campaign_builder import consult_shadow_narrator
                 result = consult_shadow_narrator(
                     ROOT_DIR,
@@ -1191,6 +1337,8 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                 self._set_cors_headers(500)
                 self.wfile.write(json.dumps({"error": f"Shadow consultation error: {str(e)}"}).encode("utf-8"))
         elif self.path in ["/api/test_connection", "/test_connection"]:
+            if not self._authorize_request():
+                return
             content_len = int(self.headers.get("Content-Length", 0))
             raw_body = self.rfile.read(content_len)
             try:
@@ -1236,9 +1384,153 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                     "model": llm_cfg["model"],
                     "error": str(e)
                 }).encode("utf-8"))
+        elif self.path in ["/api/sessions/reset", "/sessions/reset"]:
+            if not self._authorize_request():
+                return
+            content_len = int(self.headers.get("Content-Length", 0))
+            raw_body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception as e:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": f"Invalid JSON payload: {str(e)}"}).encode("utf-8"))
+                return
+
+            campaign = payload.get("campaign", payload.get("campaign_id", "template_campaign"))
+            role = payload.get("role", "all")
+            try:
+                workspace_root, validated_campaign, _ = validate_and_resolve_paths(
+                    ROOT_DIR,
+                    campaign=campaign or None,
+                    requested_root_dir=payload.get("root_dir"),
+                )
+                campaign = validated_campaign or "template_campaign"
+                runtime = self._get_session_runtime(workspace_root)
+                cleared = runtime.reset_session(campaign, role=role)
+                self._set_cors_headers(200)
+                self.wfile.write(json.dumps({
+                    "status": "reset",
+                    "campaign": campaign,
+                    "cleared_roles": cleared,
+                }).encode("utf-8"))
+            except PermissionError as e:
+                self._set_cors_headers(403)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+            except ValueError as e:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+        elif self.path in ["/api/sessions/compact", "/sessions/compact"]:
+            if not self._authorize_request():
+                return
+            content_len = int(self.headers.get("Content-Length", 0))
+            raw_body = self.rfile.read(content_len) if content_len > 0 else b"{}"
+            try:
+                payload = json.loads(raw_body.decode("utf-8")) if raw_body else {}
+            except Exception as e:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": f"Invalid JSON payload: {str(e)}"}).encode("utf-8"))
+                return
+
+            campaign = payload.get("campaign", payload.get("campaign_id", "template_campaign"))
+            role = payload.get("role")
+            provider = payload.get("provider")
+            interval = payload.get("compaction_interval_turns")
+
+            try:
+                workspace_root, validated_campaign, campaign_dir = validate_and_resolve_paths(
+                    ROOT_DIR,
+                    campaign=campaign or None,
+                    campaign_dir=payload.get("campaign_dir"),
+                    requested_root_dir=payload.get("root_dir"),
+                )
+                campaign = validated_campaign or "template_campaign"
+                runtime = self._get_session_runtime(workspace_root)
+                roles_to_compact = [role] if role else [
+                    s["role"] for s in runtime.list_sessions(campaign_id=campaign)
+                ]
+                if not roles_to_compact:
+                    roles_to_compact = ["active_gm"]
+                results = [
+                    runtime.compact_session(
+                        campaign_id=campaign,
+                        role=r,
+                        campaign_path=campaign_dir or workspace_root,
+                        provider=provider,
+                        compaction_interval_turns=interval,
+                    )
+                    for r in roles_to_compact
+                ]
+                self._set_cors_headers(200)
+                self.wfile.write(json.dumps({
+                    "status": "compacted",
+                    "campaign": campaign,
+                    "sessions": results,
+                }).encode("utf-8"))
+            except PermissionError as e:
+                self._set_cors_headers(403)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
+            except SessionAdapterError as exc:
+                self._set_cors_headers(self._session_error_status(exc))
+                self.wfile.write(json.dumps(exc.to_dict()).encode("utf-8"))
+            except ValueError as e:
+                self._set_cors_headers(400)
+                self.wfile.write(json.dumps({"error": str(e)}).encode("utf-8"))
         else:
             self._set_cors_headers(404)
             self.wfile.write(json.dumps({"error": "Unknown POST route"}).encode("utf-8"))
+
+    def _get_session_runtime(self, workspace_root: str = ROOT_DIR) -> SessionRuntime:
+        db_override = os.environ.get("WHIMSY_SESSION_DB")
+        return SessionRuntime(db_path=db_override, root_dir=workspace_root)
+
+    @staticmethod
+    def _session_error_status(exc: SessionAdapterError) -> int:
+        if isinstance(exc, ProviderUnavailableError):
+            return 503
+        if isinstance(exc, SessionTimeoutError):
+            return 504
+        return 502
+
+    @staticmethod
+    def _resolve_session_provider(payload: dict, campaign_dir: str = None) -> str:
+        explicit_provider = payload.get("provider")
+        if explicit_provider and (is_session_provider(str(explicit_provider)) or payload.get("use_session")):
+            return str(explicit_provider)
+
+        model = payload.get("model") or os.environ.get("WHIMSY_MODEL")
+        if model in ("opencode", "claude-code", "orca", "gemini-cli"):
+            return model
+
+        if payload.get("use_session"):
+            return model or "local-antigravity"
+
+        if campaign_dir and os.path.isdir(campaign_dir):
+            cfg = load_campaign_session_settings(campaign_dir)
+            if cfg.get("session_provider") and is_session_provider(cfg["session_provider"]):
+                return cfg["session_provider"]
+
+        env_provider = os.environ.get("WHIMSY_SESSION_PROVIDER")
+        if env_provider and is_session_provider(env_provider):
+            return env_provider
+
+        return ""
+
+    @staticmethod
+    def _build_shadow_prompt(campaign_dir: str, campaign_id: str, query: str) -> str:
+        parts = [
+            f"You are the Shadow Narrator for campaign '{campaign_id}'.",
+            "Analyze continuity, pacing, and open threads without breaking fourth-wall constraints.",
+        ]
+        for rel in ("IDEAS/narrative_steering.md", "GAMEPLAY/status.json", "IDEAS/agent_channel.md"):
+            p = os.path.join(campaign_dir, rel)
+            if os.path.isfile(p):
+                try:
+                    with open(p, "r", encoding="utf-8") as f:
+                        parts.append(f"=== {rel} ===\n{f.read().strip()}")
+                except Exception:
+                    pass
+        parts.append(f"Consultation Query: {query}")
+        return "\n\n".join(parts)
 
     def _call_model(
         self, campaign: str, action: str, pacing: str, turn: int, payload: dict,
@@ -1262,6 +1554,41 @@ class EngineRequestHandler(BaseHTTPRequestHandler):
                 "- End with `### [OPTIONS & TYPABLE REFERENCE]` followed by 3 to 5 numbered choices, "
                 "and finish with `[SYS: Turn <next_turn> | ... | Checkpoints: 5/5]`."
             )
+
+        workspace_root = payload.get("root_dir") or ROOT_DIR
+        campaign_dir = payload.get("campaign_dir")
+        if not campaign_dir and campaign:
+            cand = os.path.join(workspace_root, "CAMPAIGNS", campaign)
+            if os.path.isdir(cand):
+                campaign_dir = cand
+        session_provider = self._resolve_session_provider(payload, campaign_dir)
+        if session_provider:
+            full_system_prompt = (system_prompt + outcome_context) if system_prompt else outcome_context
+            remediation_note = payload.get("_remediation_note") or ""
+            turn_prompt = (
+                f"Turn {turn} | Pacing: {pacing}\n"
+                f"Player Action: {action}\n"
+                f"{outcome_context}"
+                f"{remediation_note}"
+            ).strip()
+            defer_count = bool(payload.get("_defer_session_turn_count", False))
+            runtime = self._get_session_runtime(workspace_root)
+            session_res = runtime.send_turn(
+                campaign_id=campaign or "template_campaign",
+                role="active_gm",
+                campaign_path=campaign_dir or workspace_root,
+                provider=session_provider,
+                prompt=turn_prompt,
+                system_prompt=full_system_prompt,
+                compaction_interval_turns=payload.get("compaction_interval_turns"),
+                count_turn=not defer_count,
+            )
+            self._last_session_info = {
+                "session": session_res["session"],
+                "compacted": session_res["compacted"],
+                "deferred": defer_count,
+            }
+            return session_res["response"]
 
         if api_key:
             full_system_prompt = (system_prompt + outcome_context) if system_prompt else outcome_context

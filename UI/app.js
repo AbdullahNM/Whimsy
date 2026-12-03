@@ -1367,6 +1367,24 @@ if (localStorage.getItem('cyoa_max_turns') && maxTurnsInput) {
   maxTurnsInput.value = localStorage.getItem('cyoa_max_turns');
 }
 
+const SESSION_PROVIDER_MODES = ['opencode', 'claude-code', 'orca', 'gemini-cli'];
+
+function isLocalEngineModel(modelVal) {
+  return modelVal === 'local-antigravity' || modelVal === 'local-endpoint' || SESSION_PROVIDER_MODES.includes(modelVal);
+}
+
+function getLocalEngineOrigin() {
+  if (typeof getEngineBaseUrl === 'function') {
+    return getEngineBaseUrl();
+  }
+  const endpoint = (localEndpointInput && localEndpointInput.value.trim()) || localStorage.getItem('cyoa_local_endpoint') || 'http://localhost:8000/generate';
+  try {
+    return new URL(endpoint).origin;
+  } catch (e) {
+    return 'http://localhost:8000';
+  }
+}
+
 function getEffectiveModel() {
   const custom = customModelInput && customModelInput.value ? customModelInput.value.trim() : '';
   if (custom) return custom;
@@ -1404,7 +1422,7 @@ function updateTierKeyHint() {
 function updateModelSettingsVisibility() {
   if (!modelSelect || !localEndpointGroup) return;
   const tierEl = document.getElementById('narration-tier-select');
-  const isLocal = !tierEl || tierEl.value === '2' || modelSelect.value === 'local-antigravity' || modelSelect.value === 'local-endpoint';
+  const isLocal = !tierEl || tierEl.value === '2' || isLocalEngineModel(modelSelect.value);
   localEndpointGroup.style.display = isLocal ? 'block' : 'none';
   updateTierKeyHint();
 }
@@ -2682,6 +2700,35 @@ function updateShadowNarratorView() {
   const campaign = campaignSelect ? campaignSelect.value : 'template_campaign';
   refreshShadowChannel(campaign);
   updateShadowTelemetryAndCalibration(campaign);
+  updateSessionStatusView(campaign);
+}
+
+async function updateSessionStatusView(campaign) {
+  const activeEl = document.getElementById('session-active-status');
+  const shadowEl = document.getElementById('session-shadow-status');
+  if (!activeEl && !shadowEl) return;
+
+  try {
+    const res = await fetch(`${getLocalEngineOrigin()}/api/sessions/status?campaign=${encodeURIComponent(campaign || 'template_campaign')}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    const sessions = data.sessions || [];
+    const active = sessions.find(s => s.role === 'active_gm');
+    const shadow = sessions.find(s => s.role === 'shadow_narrator');
+
+    if (activeEl) {
+      activeEl.textContent = active
+        ? `${active.provider} (${active.turns_since_compaction}/${active.compaction_interval_turns})`
+        : 'Stateless / Idle';
+    }
+    if (shadowEl) {
+      shadowEl.textContent = shadow
+        ? `${shadow.provider} (${shadow.turns_since_compaction}/${shadow.compaction_interval_turns})`
+        : 'Stateless / Idle';
+    }
+  } catch (err) {
+    // Engine offline
+  }
 }
 
 async function updateShadowTelemetryAndCalibration(campaign) {
@@ -2786,21 +2833,26 @@ function setupShadowNarrator() {
     const model = typeof getEffectiveModel === 'function' ? getEffectiveModel() : '';
     const provider = typeof getEffectiveProvider === 'function' ? getEffectiveProvider() : '';
     const apiBaseUrl = (apiBaseInput && apiBaseInput.value.trim()) || localStorage.getItem('cyoa_api_base') || '';
+    const consultPayload = {
+      campaign,
+      query,
+      apiKey,
+      model,
+      provider,
+      apiBaseUrl,
+      post_to_channel: postToChannel,
+      apply_recal: applyRecal
+    };
+    if (SESSION_PROVIDER_MODES.includes(model)) {
+      consultPayload.provider = model;
+      consultPayload.use_session = true;
+    }
 
     try {
       const res = await fetch(`${getEngineBaseUrl()}/shadow/consult`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          campaign,
-          query,
-          apiKey,
-          model,
-          provider,
-          apiBaseUrl,
-          post_to_channel: postToChannel,
-          apply_recal: applyRecal
-        })
+        body: JSON.stringify(consultPayload)
       });
       if (res.ok) {
         const data = await res.json();
@@ -2813,6 +2865,7 @@ function setupShadowNarrator() {
         if (applyRecal) {
           updateActiveRecalBanner(`[SYS: Active RECAL: ${query} - Expires: Turn ${currentTurn + 5}]`);
         }
+        updateSessionStatusView(campaign);
       } else {
         throw new Error(`Server returned ${res.status}`);
       }
@@ -2846,6 +2899,53 @@ function setupShadowNarrator() {
   if (queryInput) {
     queryInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') handleConsult();
+    });
+  }
+
+  const compactBtn = document.getElementById('session-compact-btn');
+  const resetBtn = document.getElementById('session-reset-btn');
+  const feedbackEl = document.getElementById('session-action-feedback');
+
+  if (compactBtn) {
+    compactBtn.addEventListener('click', async () => {
+      const campaign = campaignSelect ? campaignSelect.value : 'template_campaign';
+      const selectedModel = modelSelect ? modelSelect.value : (localStorage.getItem('cyoa_model') || 'local-antigravity');
+      const body = { campaign };
+      if (SESSION_PROVIDER_MODES.includes(selectedModel)) body.provider = selectedModel;
+      if (feedbackEl) feedbackEl.textContent = 'Compacting sessions...';
+      try {
+        const res = await fetch(`${getLocalEngineOrigin()}/api/sessions/compact`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+        if (feedbackEl) feedbackEl.textContent = `Compacted ${(data.sessions || []).length} session(s).`;
+        updateSessionStatusView(campaign);
+      } catch (err) {
+        if (feedbackEl) feedbackEl.textContent = `Compaction error: ${err.message}`;
+      }
+    });
+  }
+
+  if (resetBtn) {
+    resetBtn.addEventListener('click', async () => {
+      const campaign = campaignSelect ? campaignSelect.value : 'template_campaign';
+      if (feedbackEl) feedbackEl.textContent = 'Resetting sessions...';
+      try {
+        const res = await fetch(`${getLocalEngineOrigin()}/api/sessions/reset`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ campaign, role: 'all' })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.message || data.error || `HTTP ${res.status}`);
+        if (feedbackEl) feedbackEl.textContent = `Reset ${(data.cleared_roles || []).length} session(s).`;
+        updateSessionStatusView(campaign);
+      } catch (err) {
+        if (feedbackEl) feedbackEl.textContent = `Reset error: ${err.message}`;
+      }
     });
   }
 }
