@@ -236,6 +236,41 @@ class TestSessionAdapters(unittest.TestCase):
             self.assertEqual(ag.start_session(ROOT_DIR, "active_gm")["session_id"], "agy-cli-1")
             self.assertEqual(ag.send_turn("agy-cli-1", "act"), "Agy CLI reply")
 
+    def test_orca_cli_real_commands(self):
+        orca = OrcaAdapter(binary="orca", api_url="", agent="codex")
+        launch_resp = MagicMock(
+            returncode=0,
+            stdout=json.dumps({"ok": True, "result": {"orcaSessionId": "orca_session_id:abc", "terminalId": "term_42"}}),
+            stderr="",
+        )
+        wait_resp = MagicMock(returncode=0, stdout='{"ok": true}', stderr="")
+        send_resp = MagicMock(returncode=0, stdout='{"ok": true}', stderr="")
+        read_resp = MagicMock(
+            returncode=0,
+            stdout=json.dumps({"ok": True, "result": {"entries": [{"role": "user", "text": "act"}, {"role": "assistant", "text": "Orca agent reply"}]}}),
+            stderr="",
+        )
+        close_resp = MagicMock(returncode=0, stdout='{"ok": true}', stderr="")
+
+        with patch("shutil.which", return_value="/usr/bin/orca"), patch(
+            "subprocess.run",
+            side_effect=[launch_resp, wait_resp, send_resp, wait_resp, read_resp, close_resp],
+        ) as mock_run:
+            started = orca.start_session(ROOT_DIR, "active_gm", system_prompt="Boot")
+            self.assertEqual(started["session_id"], "orca_session_id:abc::term_42")
+            launch_cmd = mock_run.call_args_list[0][0][0]
+            self.assertEqual(launch_cmd[:4], ["orca", "agent", "launch", "--agent"])
+            self.assertIn("--worktree", launch_cmd)
+
+            reply = orca.send_turn(started["session_id"], "act", campaign_path=ROOT_DIR)
+            self.assertEqual(reply, "Orca agent reply")
+            send_cmd = mock_run.call_args_list[2][0][0]
+            self.assertEqual(send_cmd[:5], ["orca", "terminal", "send", "--terminal", "term_42"])
+
+            self.assertTrue(orca.close_session(started["session_id"]))
+            close_cmd = mock_run.call_args_list[5][0][0]
+            self.assertEqual(close_cmd[:5], ["orca", "terminal", "close", "--terminal", "term_42"])
+
     def test_claude_code_adapter_timeout_and_error(self):
         adapter = ClaudeCodeAdapter(timeout=5)
         with patch("shutil.which", return_value="/usr/bin/claude"), patch(
@@ -265,9 +300,11 @@ class TestSessionAdapters(unittest.TestCase):
 
         orca = OrcaAdapter()
         mock_orca_start = MagicMock(returncode=0, stdout='{"session_id": "orca-7"}', stderr="")
-        mock_orca_turn = MagicMock(returncode=0, stdout="Plaintext orca reply", stderr="")
+        mock_orca_show = MagicMock(returncode=0, stdout='{"result": {"terminalId": "term_7"}}', stderr="")
+        mock_orca_ok = MagicMock(returncode=0, stdout='{"ok": true}', stderr="")
+        mock_orca_read = MagicMock(returncode=0, stdout="Plaintext orca reply", stderr="")
         with patch("shutil.which", return_value="/usr/bin/orca"), patch(
-            "subprocess.run", side_effect=[mock_orca_start, mock_orca_turn]
+            "subprocess.run", side_effect=[mock_orca_start, mock_orca_show, mock_orca_ok, mock_orca_ok, mock_orca_read]
         ):
             self.assertEqual(orca.start_session(ROOT_DIR, "shadow_narrator")["session_id"], "orca-7")
             self.assertEqual(orca.send_turn("orca-7", "check pacing"), "Plaintext orca reply")

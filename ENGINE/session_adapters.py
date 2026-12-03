@@ -573,7 +573,7 @@ class ClaudeCodeAdapter(SessionAdapter):
 
 
 class OrcaAdapter(SessionAdapter):
-    """Adapter for the `orca` local CLI or Orca HTTP server."""
+    """Adapter for the `orca` local CLI (`orca agent launch` / `terminal` / `agent read`) or Orca HTTP server."""
 
     provider_name = "orca"
     display_name = "Orca CLI"
@@ -583,11 +583,13 @@ class OrcaAdapter(SessionAdapter):
         self,
         binary: Optional[str] = None,
         api_url: Optional[str] = None,
+        agent: Optional[str] = None,
         timeout: int = 120,
     ):
         super().__init__(timeout=timeout)
         self.binary = binary or os.environ.get("WHIMSY_ORCA_BIN", "orca")
         self.api_url = (api_url or os.environ.get("ORCA_API_URL") or "").rstrip("/")
+        self.agent = agent or os.environ.get("WHIMSY_ORCA_AGENT", "codex")
 
     def _require_backend(self) -> str:
         if self.api_url:
@@ -600,6 +602,40 @@ class OrcaAdapter(SessionAdapter):
             {"binary": self.binary, "api_url": self.api_url},
         )
 
+    @staticmethod
+    def _encode_session_handle(orca_sid: str, terminal_id: str) -> str:
+        if orca_sid and terminal_id:
+            return f"{orca_sid}::{terminal_id}"
+        return orca_sid or terminal_id
+
+    @staticmethod
+    def _decode_session_handle(session_id: str) -> tuple:
+        if "::" in session_id:
+            orca_sid, terminal_id = session_id.split("::", 1)
+            return orca_sid, terminal_id
+        if session_id.startswith("term_"):
+            return "", session_id
+        return session_id, ""
+
+    @staticmethod
+    def _extract_orca_reply(parsed: Dict[str, Any], raw: str) -> str:
+        res = parsed.get("result") if isinstance(parsed.get("result"), dict) else parsed
+        entries = res.get("entries") or res.get("messages") or res.get("items")
+        if isinstance(entries, list):
+            for entry in reversed(entries):
+                if not isinstance(entry, dict):
+                    continue
+                role = str(entry.get("role") or entry.get("author") or "").lower()
+                if role in ("assistant", "agent", "model", ""):
+                    txt = entry.get("text") or entry.get("content") or entry.get("message")
+                    if isinstance(txt, str) and txt.strip():
+                        return txt.strip()
+        for key in ("response", "text", "output", "message"):
+            val = res.get(key)
+            if isinstance(val, str) and val.strip():
+                return val.strip()
+        return raw
+
     def start_session(
         self,
         campaign_path: str,
@@ -608,23 +644,57 @@ class OrcaAdapter(SessionAdapter):
         **kwargs: Any,
     ) -> Dict[str, Any]:
         mode = self._require_backend()
-        sid = f"orca-{uuid.uuid4().hex[:12]}"
+        fallback_sid = f"orca-{uuid.uuid4().hex[:12]}"
         if mode == "http":
             resp = self._http_json(
                 "POST",
                 f"{self.api_url}/sessions",
                 {"campaign_path": campaign_path, "role": role, "system_prompt": system_prompt},
             )
-            return {"session_id": resp.get("session_id", sid)}
+            return {"session_id": resp.get("session_id", fallback_sid)}
 
-        args = [self.binary, "session", "start", "--id", sid, "--role", role]
+        agent_id = kwargs.get("agent") or self.agent
+        bootstrap = system_prompt or f"Session initialized for role={role} in {campaign_path}."
+        args = [
+            self.binary,
+            "agent",
+            "launch",
+            "--agent",
+            agent_id,
+            "--surface",
+            "terminal",
+            "--prompt",
+            bootstrap,
+            "--json",
+        ]
         if campaign_path:
-            args.extend(["--cwd", campaign_path])
-        out = self._run_subprocess(args, cwd=campaign_path, stdin_text=system_prompt or None)
-        parsed = _extract_last_json_object(out)
-        if parsed and parsed.get("session_id"):
-            sid = parsed["session_id"]
-        return {"session_id": sid}
+            args.extend(["--worktree", f"path:{campaign_path}"])
+        out = self._run_subprocess(args, cwd=campaign_path)
+        parsed = _extract_last_json_object(out) or {}
+        res = parsed.get("result") if isinstance(parsed.get("result"), dict) else parsed
+        orca_sid = res.get("orcaSessionId") or res.get("session_id") or res.get("sessionId") or ""
+        terminal_id = res.get("terminalId") or res.get("terminal_id") or ""
+        if terminal_id:
+            try:
+                self._run_subprocess(
+                    [
+                        self.binary,
+                        "terminal",
+                        "wait",
+                        "--terminal",
+                        terminal_id,
+                        "--for",
+                        "tui-idle",
+                        "--timeout-ms",
+                        str(min(self.timeout, 60) * 1000),
+                        "--json",
+                    ],
+                    cwd=campaign_path,
+                )
+            except SessionAdapterError:
+                pass
+        sid = self._encode_session_handle(orca_sid, terminal_id) or fallback_sid
+        return {"session_id": sid, "raw": res}
 
     def send_turn(
         self,
@@ -644,18 +714,77 @@ class OrcaAdapter(SessionAdapter):
             )
             return resp.get("response") or resp.get("text") or ""
 
-        args = [self.binary, "session", "send", "--id", session_id]
-        out = self._run_subprocess(args, cwd=campaign_path, stdin_text=prompt)
-        parsed = _extract_last_json_object(out)
-        if parsed:
-            return parsed.get("response") or parsed.get("text") or out
-        return out
+        orca_sid, terminal_id = self._decode_session_handle(session_id)
+        if not terminal_id and orca_sid:
+            show_out = self._run_subprocess(
+                [self.binary, "agent", "show", orca_sid, "--json"],
+                cwd=campaign_path,
+            )
+            show_parsed = _extract_last_json_object(show_out) or {}
+            show_res = show_parsed.get("result") if isinstance(show_parsed.get("result"), dict) else show_parsed
+            terminal_id = show_res.get("terminalId") or show_res.get("terminal_id") or ""
+
+        if not terminal_id:
+            raise SessionInvocationError(
+                self.provider_name,
+                f"No terminal handle associated with Orca session '{session_id}'.",
+            )
+
+        self._run_subprocess(
+            [
+                self.binary,
+                "terminal",
+                "send",
+                "--terminal",
+                terminal_id,
+                "--text",
+                prompt,
+                "--enter",
+                "--wait-submit",
+                "10",
+                "--json",
+            ],
+            cwd=campaign_path,
+        )
+        self._run_subprocess(
+            [
+                self.binary,
+                "terminal",
+                "wait",
+                "--terminal",
+                terminal_id,
+                "--for",
+                "tui-idle",
+                "--timeout-ms",
+                str(self.timeout * 1000),
+                "--json",
+            ],
+            cwd=campaign_path,
+        )
+        if orca_sid:
+            read_out = self._run_subprocess(
+                [self.binary, "agent", "read", orca_sid, "--limit", "5", "--json"],
+                cwd=campaign_path,
+            )
+            parsed = _extract_last_json_object(read_out) or {}
+            return self._extract_orca_reply(parsed, read_out)
+        return ""
 
     def close_session(self, session_id: str, campaign_path: str = "", **kwargs: Any) -> bool:
         if self.api_url:
             try:
                 q_sid = urllib.parse.quote(session_id, safe="")
                 self._http_json("DELETE", f"{self.api_url}/sessions/{q_sid}")
+            except SessionAdapterError:
+                return False
+            return True
+        _, terminal_id = self._decode_session_handle(session_id)
+        if terminal_id and shutil.which(self.binary):
+            try:
+                self._run_subprocess(
+                    [self.binary, "terminal", "close", "--terminal", terminal_id, "--json"],
+                    cwd=campaign_path,
+                )
             except SessionAdapterError:
                 return False
         return True
