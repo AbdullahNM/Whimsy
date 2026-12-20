@@ -42,7 +42,10 @@ for (const [campaignId, savedId] of [
         }
       },
       navigator: {},
-      document: { getElementById, createElement, querySelector: () => null, querySelectorAll: () => [] },
+      document: {
+        documentElement: { style: { setProperty() {}, removeProperty() {} } },
+        getElementById, createElement, querySelector: () => null, querySelectorAll: () => []
+      },
       localStorage: { getItem: (key) => key === 'cyoa_selected_campaign' ? savedId : null },
       console: { error: (...args) => errors.push(args.map(String).join(' ')), warn() {} },
       setTimeout() {},

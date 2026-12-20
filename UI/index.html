@@ -16,46 +16,99 @@
   <link rel="apple-touch-icon" href="icon-512.png">
 </head>
 <body>
+  <template id="scene-landscape">
+    <svg class="landscape" viewBox="0 0 360 102" aria-hidden="true">
+      <defs>
+        <linearGradient id="haze" x2="0" y2="1">
+          <stop stop-color="currentColor" stop-opacity=".6"/>
+          <stop offset="1" stop-color="currentColor" stop-opacity=".06"/>
+        </linearGradient>
+        <path id="pine" d="M0 0l-3 10 2-1-4 9 3-1-5 10 6-1v5h2v-5l6 1-5-10 3 1-4-9 2 1z"/>
+      </defs>
+      <circle cx="232" cy="49" r="39" fill="none" stroke="currentColor" opacity=".45"/>
+      <circle cx="232" cy="49" r="31" fill="var(--sun)"/>
+      <path fill="currentColor" d="M137 20l1.6 6.4 5.4 1.6-5.4 1.4L137 36l-1.6-6.6L130 28l5.4-1.6zM295 7l1 5 4 1-4 1-1 5-1-5-4-1 4-1z"/>
+      <path fill="url(#haze)" d="M0 93l36-9 44-23 12 5 35-19 12 4 34-24 15 12 9-2 23 20 15-6 12 6 25-19 8 3 23-16 24 24 33 14v39H0z"/>
+      <path fill="currentColor" opacity=".36" d="M16 101l52-18 23 1 32-15 15 3 55-19 13 7 28 10 26-7 24-16 10 4 30-14 36 17v48z"/>
+      <path fill="currentColor" opacity=".75" d="M68 102l48-9 35-11 19 4 18 1 40-10 28 1 25-10 33-3 46-17v54z"/>
+      <g fill="currentColor">
+        <use href="#pine" transform="translate(286 63) scale(.6)"/>
+        <use href="#pine" transform="translate(311 42) scale(1.1)"/>
+        <use href="#pine" transform="translate(327 34) scale(1.3)"/>
+        <use href="#pine" transform="translate(344 20) scale(1.65)"/>
+        <use href="#pine" transform="translate(355 28) scale(1.4)"/>
+        <path d="M150 102l50-8 68-9 40-15 52-8v40z"/>
+      </g>
+    </svg>
+  </template>
   <div id="app">
     <!-- Top Bar -->
     <header id="top-bar">
       <div class="header-left">
-        <button id="toggle-sidebar-btn" class="icon-btn" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+        <button id="toggle-sidebar-btn" class="icon-btn" title="Tracker, journal and Shadow GM" aria-label="Tracker and campaign journal" aria-controls="sidebar" aria-expanded="false">
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+          <span>Tracker</span>
         </button>
         <select id="campaign-select" class="campaign-dropdown" aria-label="Select Campaign">
-          <option value="template_campaign" selected>TEMPLATE CAMPAIGN</option>
+          <option value="template_campaign" selected>Template Campaign</option>
         </select>
-        <span id="sync-status" class="status-pill status-indexeddb" title="IndexedDB Offline Storage Active">IndexedDB Active</span>
-        <span id="hud-mode-badge" class="hud-badge mode-badge mode-classic" title="Operational Mode">Classic CYOA</span>
-        <span id="hud-focus-pill" class="hud-pill focus-pill" title="Narrative Camera Focus / Zoom">Detailed Scene</span>
-        <span id="hud-clock-pill" class="hud-pill clock-pill" title="In-Game Time / Simulation Clock">
-          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
-          <strong id="val-clock">Day 1, 08:00</strong>
-        </span>
-      </div>
-      <div class="header-right" id="top-metrics-container">
-        <span class="metric-pill" id="metric-pill-turn">Turn: <strong id="val-turn">—</strong></span>
-        <span class="metric-pill" id="metric-pill-xp">XP: <strong id="val-xp">—</strong></span>
-        <span class="metric-pill" id="metric-pill-strain">Strain: <strong id="val-strain">—</strong></span>
-        <span class="metric-pill" id="metric-pill-purse">Purse: <strong id="val-purse">—</strong></span>
       </div>
       <div class="header-controls">
-        <button id="help-guide-btn" class="action-btn secondary" title="Open Quick-Start Guide & Architecture Tour" aria-label="Open Quick-Start Guide">
-          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
-          <span>Guide</span>
-        </button>
-        <button id="new-campaign-btn" class="action-btn secondary" title="Initialize a new campaign universe">
-          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L19 9.5l-4.2 3.1 1.4 5-4.2-2.7L7.8 17.6l1.4-5L5 9.5l5.1-1.8z"/></svg>
-          <span>New Campaign</span>
-        </button>
-        <button id="folder-picker-btn" class="action-btn" title="Connect local CAMPAIGNS folder for direct disk sync">
-          <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
-          <span>Workspace</span>
-        </button>
-        <button id="settings-btn" class="icon-btn" title="Settings & API Key" aria-label="Settings and API Key">
-          <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-        </button>
+        <button type="button" id="return-latest-btn" aria-label="Latest scene" title="Latest scene"><span>Latest scene</span> ↓</button>
+        <details id="theme-menu">
+          <summary id="reading-theme" aria-label="Reading theme">
+            <span class="swatch" aria-hidden="true"></span>
+            <span id="theme-name">Twilight</span>
+          </summary>
+          <div class="theme-panel">
+            <fieldset>
+              <legend>Reading theme</legend>
+              <label><input type="radio" name="palette" value="twilight" checked>Twilight</label>
+              <label><input type="radio" name="palette" value="frost">Frost</label>
+              <label><input type="radio" name="palette" value="lamplight">Lamplight</label>
+              <label><input type="radio" name="palette" value="christmas">Christmas</label>
+              <label><input type="radio" name="palette" value="azure">Azure</label>
+              <label><input type="radio" name="palette" value="fireblaze">Fireblaze</label>
+              <label><input type="radio" name="palette" value="campaign">Campaign default</label>
+            </fieldset>
+            <label class="motion-setting">
+              <input id="ambient-motion" type="checkbox" checked>
+              Ambient motion
+            </label>
+            <small>Paused by your system’s reduced motion setting</small>
+          </div>
+        </details>
+        <details id="campaign-tools">
+          <summary aria-label="Tools"><span>Tools</span></summary>
+          <div class="tools-panel">
+            <div class="tools-status">
+              <span id="sync-status" class="status-pill status-indexeddb" title="IndexedDB Offline Storage Active">IndexedDB Active</span>
+              <span id="hud-mode-badge" class="hud-badge mode-badge mode-classic" title="Operational Mode">Classic CYOA</span>
+              <span id="hud-focus-pill" class="hud-pill focus-pill" title="Narrative Camera Focus / Zoom">Detailed Scene</span>
+              <span id="hud-clock-pill" class="hud-pill clock-pill" title="In-Game Time / Simulation Clock">
+                <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15.5 14"/></svg>
+                <strong id="val-clock">Day 1, 08:00</strong>
+              </span>
+            </div>
+            <div class="tools-actions">
+              <button id="help-guide-btn" class="action-btn secondary" title="Open Quick-Start Guide & Architecture Tour" aria-label="Open Quick-Start Guide">
+                <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                <span>Guide</span>
+              </button>
+              <button id="new-campaign-btn" class="action-btn secondary" title="Initialize a new campaign universe">
+                <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 4.7L19 9.5l-4.2 3.1 1.4 5-4.2-2.7L7.8 17.6l1.4-5L5 9.5l5.1-1.8z"/></svg>
+                <span>New Campaign</span>
+              </button>
+              <button id="folder-picker-btn" class="action-btn" title="Connect local CAMPAIGNS folder for direct disk sync">
+                <svg class="ui-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <span>Workspace</span>
+              </button>
+              <button id="settings-btn" class="icon-btn" title="Settings & API Key" aria-label="Settings and API Key">
+                <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              </button>
+            </div>
+          </div>
+        </details>
       </div>
     </header>
 
@@ -63,6 +116,12 @@
     <div id="main-container">
       <!-- Collapsible & Resizable/Expandable Sidebar -->
       <aside id="sidebar" class="sidebar">
+          <div class="header-right" id="top-metrics-container">
+            <span class="metric-pill" id="metric-pill-turn">Turn: <strong id="val-turn">—</strong></span>
+            <span class="metric-pill" id="metric-pill-xp">XP: <strong id="val-xp">—</strong></span>
+            <span class="metric-pill" id="metric-pill-strain">Strain: <strong id="val-strain">—</strong></span>
+            <span class="metric-pill" id="metric-pill-purse">Purse: <strong id="val-purse">—</strong></span>
+          </div>
         <div class="sidebar-header">
           <div class="sidebar-tabs">
             <button class="tab-btn active" data-tab="status-tab">Status</button>
@@ -248,79 +307,51 @@
 
       <!-- Narrative Viewport -->
       <main id="story-viewport">
-        <div id="quickstart-strip" class="quickstart-strip hidden">
-          <div class="quickstart-strip-text">
-            <strong>New to Whimsy?</strong> Pick a numbered option below or connect your OpenRouter / FastRouter key for live LLM prose and Shadow Narrator steering.
-          </div>
-          <div class="quickstart-strip-actions">
-            <button type="button" id="qs-open-settings-btn" class="action-btn small primary">Configure API Key</button>
-            <button type="button" id="qs-open-guide-btn" class="action-btn small">How It Works</button>
-            <button type="button" id="qs-dismiss-btn" class="icon-btn-small" title="Dismiss banner" aria-label="Dismiss quickstart banner">✕</button>
-          </div>
-        </div>
-        <div id="story-stream">
-          <!-- Welcome Initial Card -->
-          <div class="scene-card welcome-card">
-            <div class="turn-header">Prologue • Staging Area</div>
-            <h2>New Campaign Adventure</h2>
-            <p>Connect a campaign workspace to begin, or use the bundled template campaign as a starting point.</p>
-            <p>The template provides a complete, genre-agnostic scaffold: gameplay state, a modular world bible, and a rolling turn log.</p>
-            <p>Use the 📂 Select Workspace button to load an existing campaign folder.</p>
-          </div>
-        </div>
-
-        <!-- Resizable Dock Splitter Bar -->
-        <div id="dock-resizer" class="dock-resizer" title="Drag up/down to resize choices panel">
-          <div class="resizer-handle">
-            <span class="resizer-grip">•••</span>
-            <span class="resizer-label">Choices & Actions</span>
-          </div>
-          <button id="toggle-dock-collapse-btn" class="icon-btn-micro" title="Collapse / Expand Choices">▼</button>
-        </div>
-
-        <!-- Fixed Bottom Action Dock -->
-        <footer id="action-dock">
-          <!-- Choice Grid -->
-          <div id="choice-buttons-container" class="choice-grid">
-            <button class="choice-btn" data-choice="1">
-              <span class="choice-num">1.</span>
-              <span class="choice-desc">Press forward along your primary path.</span>
-            </button>
-            <button class="choice-btn" data-choice="2">
-              <span class="choice-num">2.</span>
-              <span class="choice-desc">Inspect your immediate environment for hidden clues or resources.</span>
-            </button>
-            <button class="choice-btn" data-choice="3">
-              <span class="choice-num">3.</span>
-              <span class="choice-desc">Confer with your companions to consolidate strategy.</span>
-            </button>
-            <button class="choice-btn" data-choice="4">
-              <span class="choice-num">4.</span>
-              <span class="choice-desc">Rest and recover your somatic vitals before proceeding.</span>
-            </button>
-          </div>
-
-          <!-- Dedicated RECAL Section -->
-          <div class="recal-dock-section">
-            <!-- Active Recalibration Chip (Populated when active in SYS block) -->
-            <div id="active-recal-banner" class="active-recal-chip hidden">
-              <span class="recal-chip-icon">🎯</span>
-              <span class="recal-chip-label">Active Recal:</span>
-              <span id="active-recal-text" class="recal-chip-text"></span>
-              <span id="active-recal-expires" class="recal-chip-expires"></span>
-              <button id="btn-clear-recal" class="recal-clear-btn" title="Clear active recalibration">✕</button>
+        <div class="atmosphere" aria-hidden="true"></div>
+        <div id="reading-scroll" tabindex="0" role="region" aria-label="Campaign story">
+          <div id="quickstart-strip" class="quickstart-strip hidden">
+            <div class="quickstart-strip-text">
+              <strong>New to Whimsy?</strong> Pick a numbered option below or connect your OpenRouter / FastRouter key for live LLM prose and Shadow Narrator steering.
             </div>
-
-            <div class="recal-label-row">
-              <span class="recal-badge">RECALIBRATION</span>
-              <span class="recal-hint">Inject custom tactical nuance, somatic focus, or roleplay constraints directly into your selected action:</span>
-            </div>
-            <div class="recal-input-row">
-              <input type="text" id="recal-input" placeholder="e.g. Describe an additional nuance or constraint for your selected action..." />
-              <button id="submit-action-btn" class="action-btn primary">Execute Choice</button>
+            <div class="quickstart-strip-actions">
+              <button type="button" id="qs-open-settings-btn" class="action-btn small primary">Configure API Key</button>
+              <button type="button" id="qs-open-guide-btn" class="action-btn small">How It Works</button>
+              <button type="button" id="qs-dismiss-btn" class="icon-btn-small" title="Dismiss banner" aria-label="Dismiss quickstart banner">✕</button>
             </div>
           </div>
-        </footer>
+          <div id="story-stream">
+            <!-- Welcome Initial Card -->
+            <div class="scene-card welcome-card">
+              <div class="turn-header">Prologue • Staging Area</div>
+              <h2>New Campaign Adventure</h2>
+              <p>Connect a campaign workspace to begin, or use the bundled template campaign as a starting point.</p>
+              <p>The template provides a complete, genre-agnostic scaffold: gameplay state, a modular world bible, and a rolling turn log.</p>
+              <p>Use the 📂 Select Workspace button to load an existing campaign folder.</p>
+            </div>
+          </div>
+
+          <section id="action-dock" aria-labelledby="choices-heading">
+            <h2 id="choices-heading">What do you do?</h2>
+            <div id="choice-buttons-container" class="choice-grid"></div>
+
+            <!-- Dedicated RECAL Section -->
+            <div class="recal-dock-section">
+              <!-- Active Recalibration Chip (Populated when active in SYS block) -->
+              <div id="active-recal-banner" class="active-recal-chip hidden">
+                <span class="recal-chip-icon">🎯</span>
+                <span class="recal-chip-label">Active Recal:</span>
+                <span id="active-recal-text" class="recal-chip-text"></span>
+                <span id="active-recal-expires" class="recal-chip-expires"></span>
+                <button id="btn-clear-recal" class="recal-clear-btn" title="Clear active recalibration">✕</button>
+              </div>
+
+              <div class="recal-input-row">
+                <input type="text" id="recal-input" aria-label="Recalibration" placeholder="Add a detail (optional)" />
+                <button id="submit-action-btn" class="action-btn primary">Execute Choice</button>
+              </div>
+            </div>
+          </section>
+        </div>
       </main>
     </div>
 
@@ -456,11 +487,11 @@
         </div>
 
         <div class="onboarding-step" data-step-panel="3">
-          <p class="onboarding-lead">Drive the story from the bottom dock and steer macro pacing out-of-character anytime using the <strong>Shadow GM</strong> tab.</p>
+          <p class="onboarding-lead">Choose an action below the story and steer macro pacing out-of-character anytime using the <strong>Shadow GM</strong> tab.</p>
           <div class="onboarding-cards">
             <div class="onboarding-card">
               <div class="onboarding-card-title">Choices &amp; [RECAL] Nuance</div>
-              <p>Click a choice (or press keys <code>1</code>–<code>4</code>), optionally add a tactical/tone constraint in the <strong>RECALIBRATION</strong> box, and press <strong>Execute Choice</strong>.</p>
+              <p>Click a choice (or press keys <code>1</code>–<code>4</code>), optionally add a tactical/tone constraint in the optional detail field, and press <strong>Execute Choice</strong>.</p>
             </div>
             <div class="onboarding-card">
               <div class="onboarding-card-title">Talk to Shadow Narrator</div>

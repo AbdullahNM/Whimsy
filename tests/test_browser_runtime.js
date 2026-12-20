@@ -572,6 +572,7 @@ test('Browser Runtime - Dynamic metrics and status config values are HTML-escape
     navigator: {},
     document: {
       getElementById: (id) => (id === 'top-metrics-container' ? topMetrics : { ...noopEl(), id }),
+      documentElement: { style: { setProperty() {}, removeProperty() {} } },
       createElement: () => noopEl(),
       querySelector: () => null,
       querySelectorAll: () => [],
