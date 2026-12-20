@@ -258,6 +258,7 @@ const folderPickerBtn = document.getElementById('folder-picker-btn');
 const syncStatus = document.getElementById('sync-status');
 const topMetricsContainer = document.getElementById('top-metrics-container');
 const storyStream = document.getElementById('story-stream');
+const readingScroll = document.getElementById('reading-scroll');
 const choiceGrid = document.getElementById('choice-buttons-container');
 const recalInput = document.getElementById('recal-input');
 const submitActionBtn = document.getElementById('submit-action-btn');
@@ -389,7 +390,7 @@ async function loadInitialData() {
       campaignIds.forEach(id => {
         const opt = document.createElement('option');
         opt.value = id;
-        opt.textContent = (campaignConfigs[id].title || id).toUpperCase();
+        opt.textContent = campaignConfigs[id].title || id;
         if (id === targetVal) opt.selected = true;
         campaignSelect.appendChild(opt);
       });
@@ -483,16 +484,15 @@ function renderInitialCampaignScene(campaignId) {
   card.className = 'scene-card welcome-card';
   card.innerHTML = `
     <div class="turn-header">${escapeHtml(conf.title || campaignId).toUpperCase()} • PROLOGUE</div>
-    <h2>${escapeHtml(conf.genre || 'New Campaign Adventure')}</h2>
+    <h2 id="latest-scene" tabindex="-1">${escapeHtml(conf.genre || 'New Campaign Adventure')}</h2>
     <p><strong>Coordinates:</strong> ${escapeHtml(loc)}</p>
     <p>${escapeHtml(ctx)}</p>
     ${time ? `<div style="font-size:11px; color:var(--gold-primary); margin-top:6px;">⏱ ${escapeHtml(time)}</div>` : ''}
   `;
   storyStream.appendChild(card);
 
-  if (campaignData.upcomingHooks) {
-    parseAndRenderNewChoices(`[OPTIONS]\n${campaignData.upcomingHooks}`);
-  }
+  readingScroll.scrollTop = 0;
+  renderAvailableChoices(campaignData.upcomingHooks);
 }
 
 function loadManifestDataIntoUI() {
@@ -513,7 +513,6 @@ function loadManifestDataIntoUI() {
 
   // Reset active turns and populate from manifest
   campaignData.activeTurns = campData.active_turns ? JSON.parse(JSON.stringify(campData.active_turns)) : [];
-  currentTurnViewIndex = -1;
 
   renderSchemaDrivenStatus(campaignData.statusJson, activeConfig, campData.status);
   renderRelations(campaignData.relationsJson, campData.relations);
@@ -632,8 +631,7 @@ async function loadCampaignFromStorageOrManifest(campaignId) {
     if (turnEl) turnEl.textContent = currentTurn;
 
     if (campaignData.activeTurns.length > 0) {
-      currentTurnViewIndex = campaignData.activeTurns.length - 1;
-      renderCurrentTurnView(campaignData.activeTurns);
+      renderStoryStream(campaignData.activeTurns);
     } else {
       renderInitialCampaignScene(selectedId);
     }
@@ -644,15 +642,17 @@ async function loadCampaignFromStorageOrManifest(campaignId) {
 }
 
 function renderOfferedChoices(offeredChoices) {
-  if (!offeredChoices || offeredChoices.length === 0) return;
-  choiceGrid.innerHTML = '';
-  selectedChoice = null;
+  clearOfferedChoices();
+  if (!offeredChoices?.length) return;
   offeredChoices.forEach(c => {
+    const index = Number(c?.index);
+    if (!Number.isSafeInteger(index) || index < 1 || typeof c.text !== 'string') return;
     const btn = document.createElement('button');
     btn.className = 'choice-btn';
-    btn.dataset.choice = c.index;
-    btn.innerHTML = `<span class="choice-num">${c.index}.</span> <span class="choice-desc">${escapeHtml(c.text)}</span>`;
+    btn.dataset.choice = index;
+    btn.innerHTML = `<span class="choice-num">${index}</span> <span class="choice-desc">${escapeHtml(c.text)}</span>`;
     choiceGrid.appendChild(btn);
+    submitActionBtn.disabled = false;
   });
   setupChoiceButtonListeners();
 }
@@ -662,19 +662,17 @@ function applyActiveCampaignConfig() {
   activeConfig = campaignConfigs[selectedId];
   if (!activeConfig) return;
 
-  // 1. Apply Dynamic CSS Theme Variables
-  if (activeConfig.theme) {
-    const root = document.documentElement;
-    const t = activeConfig.theme;
-    if (t.bg_dark) root.style.setProperty('--bg-dark', t.bg_dark);
-    if (t.bg_slate) root.style.setProperty('--bg-slate', t.bg_slate);
-    if (t.bg_card) root.style.setProperty('--bg-card', t.bg_card);
-    if (t.gold_primary) root.style.setProperty('--gold-primary', t.gold_primary);
-    if (t.gold_dim) root.style.setProperty('--gold-dim', t.gold_dim);
-    if (t.accent_glow) root.style.setProperty('--gold-glow', t.accent_glow);
-    if (t.text_ivory) root.style.setProperty('--text-ivory', t.text_ivory);
-    if (t.font_family) document.body.style.fontFamily = t.font_family;
-  }
+  // Campaign colors are inherited by the campaign preset. Reader palettes override them on the body.
+  const themeVariables = {
+    bg_dark: '--bg-dark', bg_slate: '--bg-slate', bg_card: '--bg-card',
+    gold_primary: '--gold-primary', gold_dim: '--gold-dim', accent_glow: '--gold-glow',
+    text_ivory: '--text-ivory', font_family: '--campaign-font'
+  };
+  Object.entries(themeVariables).forEach(([key, variable]) => {
+    const value = activeConfig.theme?.[key];
+    if (value) document.documentElement.style.setProperty(variable, value);
+    else document.documentElement.style.removeProperty(variable);
+  });
 
   // 2. Render Dynamic Top Bar Metrics from Schema
   if (topMetricsContainer && activeConfig.metrics) {
@@ -1608,11 +1606,10 @@ if (campaignSelect) {
 }
 
 // Sidebar Controls: Toggle & Expand
-if (typeof window !== 'undefined' && typeof window.innerWidth === 'number' && window.innerWidth <= 768) {
-  sidebar?.classList?.add('collapsed');
-}
+sidebar?.classList?.add('collapsed');
 toggleSidebarBtn.addEventListener('click', () => {
-  sidebar.classList.toggle('collapsed');
+  const collapsed = sidebar.classList.toggle('collapsed');
+  toggleSidebarBtn.setAttribute('aria-expanded', String(!collapsed));
 });
 
 expandSidebarBtn.addEventListener('click', () => {
@@ -1745,28 +1742,34 @@ setupChoiceButtonListeners();
 
 function setupChoiceButtonListeners() {
   document.querySelectorAll('.choice-btn').forEach(btn => {
+    btn.setAttribute('aria-pressed', 'false');
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.choice-btn').forEach(b => b.classList.remove('selected'));
-      btn.classList.add('selected');
+      document.querySelectorAll('.choice-btn').forEach(b => {
+        b.classList.toggle('selected', b === btn);
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
       selectedChoice = {
         num: btn.dataset.choice,
         text: btn.querySelector('.choice-desc').textContent.trim()
       };
-      recalInput.focus();
     });
   });
 }
 
 // Submit Action Button (Choice + RECAL)
 submitActionBtn.addEventListener('click', () => {
-  if (!selectedChoice) {
-    alert("Please select one of the numbered choices first (or pick an action).");
-    return;
+  if (selectedChoice) {
+    executeTurnAction(selectedChoice.num, selectedChoice.text);
+  } else if (activeConfig?.operational_mode === 'freeform_simulation' && recalInput.value.trim()) {
+    executeTurnAction('', recalInput.value.trim());
+  } else {
+    alert('Select a numbered choice first.');
   }
-  executeTurnAction(selectedChoice.num, selectedChoice.text);
 });
 
 async function executeTurnAction(choiceNum, choiceText) {
+  if (submitActionBtn.disabled) return;
+  submitActionBtn.disabled = true;
   const resolvingTurn = currentTurn;
   const recal = recalInput.value.trim();
   const playerAction = recal ? `${choiceNum}. ${choiceText} [RECAL: ${recal}]` : `${choiceNum}. ${choiceText}`;
@@ -1776,7 +1779,9 @@ async function executeTurnAction(choiceNum, choiceText) {
   appendCard(`Turn ${resolvingTurn} • Player Action`, `<p><strong>${escapeHtml(playerAction)}</strong></p>`, true);
 
   // Show thinking indicator
-  const loadingBody = appendCard(`Turn ${resolvingTurn} • Game Master`, '<p><em>Simulating world response and calculating matrix causalities...</em></p>');
+  const loadingBody = appendCard(`Turn ${resolvingTurn} • Game Master`, '<p role="status"><em>Resolving your choice…</em></p>');
+  loadingBody.parentElement.scrollIntoView({ block: 'nearest' });
+  const pendingScrollTop = readingScroll.scrollTop;
 
   const selectedCampaign = campaignSelect ? campaignSelect.value : 'template_campaign';
   const tierSelect = document.getElementById('narration-tier-select');
@@ -1858,13 +1863,13 @@ async function executeTurnAction(choiceNum, choiceText) {
 
     campaignData.activeTurns = campaignData.activeTurns || [];
     campaignData.activeTurns.push({ name: turnFileName, content: fullTurnContent });
-    currentTurnViewIndex = campaignData.activeTurns.length - 1;
-    renderCurrentTurnView(campaignData.activeTurns);
 
     // Apply deterministic outcome state
     if (outcome && outcome.next_state) {
       campaignData.statusJson = outcome.next_state;
     }
+
+    renderStoryStream(campaignData.activeTurns, { followingPlay: true, pendingScrollTop });
 
     // Advance turn counter
     currentTurn = (outcome?.next_state?.turn) || (resolvingTurn + 1);
@@ -1910,15 +1915,9 @@ async function executeTurnAction(choiceNum, choiceText) {
     }
 
     // Offer new choices from deterministic outcome or response
-    const parsedFromProse = (narration.tierUsed >= 2 && /\[OPTIONS/i.test(response));
-    if (parsedFromProse) {
-      parseAndRenderNewChoices(response);
-    } else if (outcome && outcome.offered_choices && outcome.offered_choices.length > 0) {
-      renderOfferedChoices(outcome.offered_choices);
-    } else {
-      parseAndRenderNewChoices(response);
-    }
+    renderAvailableChoices(response, outcome?.offered_choices, narration.tierUsed >= 2);
   } catch (err) {
+    submitActionBtn.disabled = false;
     loadingBody.innerHTML = `<p style="color: var(--accent-crimson)"><strong>Resolution Error:</strong> ${escapeHtml(err.message)}</p>`;
   }
 }
@@ -2054,51 +2053,34 @@ async function updateAndPersistState(text) {
   }
 }
 
-function parseAndRenderNewChoices(text) {
-  if (!text) return;
-  let optionBlock = text;
-  const optionsMatch = text.match(/\[OPTIONS(?: & TYPABLE REFERENCE)?\]([\s\S]*)/i);
-  if (optionsMatch) {
-    optionBlock = optionsMatch[1];
-  }
+function clearOfferedChoices() {
+  choiceGrid.innerHTML = '';
+  selectedChoice = null;
+  submitActionBtn.disabled = activeConfig?.operational_mode !== 'freeform_simulation';
+}
 
-  const lines = optionBlock.split('\n');
+function renderAvailableChoices(text, outcomeChoices, preferProse = false) {
+  const { optionsText } = splitTurnNarrativeAndReceipts(text);
+  const proseChoices = parseChoiceLines(optionsText);
+  const mode = activeConfig?.operational_mode || 'classic_cyoa';
+  const configuredChoices = campaignData.statusJson?.offered_choices ||
+    activeConfig?.offered_choices || activeConfig?.choices;
+  const candidates = preferProse ? [proseChoices, outcomeChoices] : [outcomeChoices, proseChoices];
+  candidates.push(configuredChoices);
+  if (mode === 'classic_cyoa') candidates.push(window.DeterministicCore?.DEFAULT_FALLBACK_CHOICES);
+  renderOfferedChoices(candidates.find(choices => choices?.length));
+}
+
+function parseChoiceLines(text) {
   const choices = [];
-  const numberedChoiceRegex = /^(\d+)[\.\)]\s+(.*)/;
-  const bulletChoiceRegex = /^[-*•]\s+(.*)/;
-
-  for (let line of lines) {
-    line = line.trim();
-    if (!line) continue;
-    if (line.includes('[XP RESOLUTION') || line.includes('[CURRENCY RESOLUTION') || line.includes('[SYS:') || line.includes('[ITEM RESOLUTION')) break;
-    if (line.startsWith('---') || line.startsWith('===') || line.startsWith('#')) continue;
-
-    const numMatch = line.match(numberedChoiceRegex);
-    if (numMatch) {
-      const cleanDesc = numMatch[2].replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').trim();
-      choices.push({ num: parseInt(numMatch[1]), text: cleanDesc });
-    } else {
-      const bulletMatch = line.match(bulletChoiceRegex);
-      const rawDesc = bulletMatch ? bulletMatch[1].trim() : line;
-      const cleanDesc = rawDesc.replace(/\*\*/g, '').replace(/\*/g, '').replace(/`/g, '').trim();
-      if (cleanDesc.length > 5 && !cleanDesc.startsWith('[')) {
-        choices.push({ num: choices.length + 1, text: cleanDesc });
-      }
-    }
+  for (const line of text.split('\n')) {
+    const clean = line.replace(/[*`]/g, '').trim();
+    const numbered = clean.match(/^(\d+)[.)]\s+(.+)$/);
+    const bullet = line.trim().match(/^[-*•]\s+(.+)$/);
+    if (numbered) choices.push({ index: Number(numbered[1]), text: numbered[2] });
+    else if (bullet) choices.push({ index: choices.length + 1, text: bullet[1].replace(/[*`]/g, '') });
   }
-
-  if (choices.length > 0) {
-    choiceGrid.innerHTML = '';
-    selectedChoice = null;
-    choices.forEach(c => {
-      const btn = document.createElement('button');
-      btn.className = 'choice-btn';
-      btn.dataset.choice = c.num;
-      btn.innerHTML = `<span class="choice-num">${c.num}.</span> <span class="choice-desc">${escapeHtml(c.text)}</span>`;
-      choiceGrid.appendChild(btn);
-    });
-    setupChoiceButtonListeners();
-  }
+  return choices;
 }
 
 // File System Access & Multi-Campaign Workspace Loading with strict validation
@@ -2137,9 +2119,8 @@ async function loadWorkspace(rootHandle) {
     let campaignHandle = rootHandle;
     const selectedCampaign = campaignSelect ? campaignSelect.value : '';
     
-    // Reset active turns and view index immediately when loading a workspace/campaign
+    // Reset active turns immediately when loading a workspace/campaign
     campaignData.activeTurns = [];
-    currentTurnViewIndex = -1;
 
     try {
       const campaignsDir = await rootHandle.getDirectoryHandle('CAMPAIGNS');
@@ -2162,7 +2143,7 @@ async function loadWorkspace(rootHandle) {
             if (!exists) {
               const opt = document.createElement('option');
               opt.value = entry.name;
-              opt.textContent = (conf.title || entry.name).toUpperCase();
+              opt.textContent = conf.title || entry.name;
               campaignSelect.appendChild(opt);
             }
           } catch(e) {}
@@ -2266,139 +2247,92 @@ async function loadWorkspace(rootHandle) {
   }
 }
 
-let currentTurnViewIndex = -1;
-
-function renderStoryStream(turns) {
-  if (!turns || turns.length === 0) return;
-  turns.sort((a, b) => {
-    const na = parseInt((a.name.match(/\d+/) || [0])[0]);
-    const nb = parseInt((b.name.match(/\d+/) || [0])[0]);
-    return na - nb;
-  });
-
-  // Default to the latest active turn
-  if (currentTurnViewIndex < 0 || currentTurnViewIndex >= turns.length) {
-    currentTurnViewIndex = turns.length - 1;
-  }
-
-  renderCurrentTurnView(turns);
+function returnToLatest() {
+  const heading = document.getElementById('latest-scene');
+  if (!heading) return;
+  heading.scrollIntoView({ block: 'start' });
+  heading.focus({ preventScroll: true });
 }
 
-function renderCurrentTurnView(turns) {
-  storyStream.innerHTML = '';
-  if (!turns || turns.length === 0) return;
+function renderStoryStream(turns, { followingPlay = false, pendingScrollTop } = {}) {
+  if (!turns?.length) return;
+  turns.sort((a, b) => turnNumber(a) - turnNumber(b));
+  const latest = turns.at(-1);
+  const earlier = turns.slice(0, -1);
+  const oldHistory = storyStream.querySelector('.turn-history');
+  // A short scene can leave the tail of history visible even at the bottom.
+  const readingHistory = followingPlay && oldHistory?.open && readingScroll.scrollTop < pendingScrollTop &&
+    oldHistory.getBoundingClientRect().bottom > readingScroll.getBoundingClientRect().top;
 
-  const totalTurns = turns.length;
-  const turnData = turns[currentTurnViewIndex];
-  if (!turnData) return;
+  // Keep open history and its DOM when a new scene arrives during play.
+  let history = followingPlay ? oldHistory : null;
+  if (!history && earlier.length) {
+    history = document.createElement('details');
+    history.className = 'turn-history';
+    history.innerHTML = '<summary></summary>';
+  }
 
-  const turnNumMatch = turnData.name.match(/\d+/);
-  const turnNumStr = turnNumMatch ? parseInt(turnNumMatch[0]) : turnData.name;
-  const isLatest = currentTurnViewIndex === totalTurns - 1;
-
-  // 1. Navigation Bar (Previous / Next / Latest)
-  const navBar = document.createElement('div');
-  navBar.className = 'turn-navigation-bar';
-  navBar.innerHTML = `
-    <button id="btn-prev-turn" class="action-btn small" ${currentTurnViewIndex <= 0 ? 'disabled' : ''}>
-      ◀ Previous Turn
-    </button>
-    <span class="turn-nav-title">
-      <strong>Turn ${turnNumStr}</strong>
-      <span class="turn-nav-counter">(${currentTurnViewIndex + 1} of ${totalTurns}${isLatest ? ' • Latest' : ''})</span>
-    </span>
-    <div class="turn-nav-actions">
-      <button id="btn-next-turn" class="action-btn small" ${isLatest ? 'disabled' : ''}>
-        Next Turn ▶
-      </button>
-      ${!isLatest ? '<button id="btn-latest-turn" class="action-btn primary small" style="margin-left:6px;">Latest ⏩</button>' : ''}
-    </div>
-  `;
-  storyStream.appendChild(navBar);
-
-  // Wire up nav buttons
-  const prevBtn = navBar.querySelector('#btn-prev-turn');
-  const nextBtn = navBar.querySelector('#btn-next-turn');
-  const latestBtn = navBar.querySelector('#btn-latest-turn');
-
-  if (prevBtn && !prevBtn.disabled) {
-    prevBtn.addEventListener('click', () => {
-      if (currentTurnViewIndex > 0) {
-        currentTurnViewIndex--;
-        renderCurrentTurnView(turns);
-      }
+  storyStream.querySelectorAll(':scope > .scene-card').forEach(card => card.remove());
+  if (!followingPlay) oldHistory?.remove();
+  if (history) {
+    history.querySelector('summary').textContent = `Earlier turns (${earlier.length})`;
+    earlier.slice(history.children.length - 1).forEach(turn => {
+      history.appendChild(createTurnArticle(turn, false));
     });
+    if (!history.isConnected) storyStream.appendChild(history);
   }
-  if (nextBtn && !nextBtn.disabled) {
-    nextBtn.addEventListener('click', () => {
-      if (currentTurnViewIndex < totalTurns - 1) {
-        currentTurnViewIndex++;
-        renderCurrentTurnView(turns);
-      }
-    });
+  storyStream.appendChild(createTurnArticle(latest, true));
+
+  updateActiveRecalBanner(latest.content);
+  if (followingPlay) {
+    if (!readingHistory) returnToLatest();
+  } else {
+    renderAvailableChoices(latest.content);
+    readingScroll.scrollTop = 0;
   }
-  if (latestBtn) {
-    latestBtn.addEventListener('click', () => {
-      currentTurnViewIndex = totalTurns - 1;
-      renderCurrentTurnView(turns);
-    });
-  }
+}
 
-  const rawContent = turnData.content || '';
+function turnNumber(turn) {
+  return Number(turn.name.match(/\d+/)?.[0] || 0);
+}
 
-  // Extract Active RECAL and render choices if viewing latest turn
-  if (isLatest) {
-    updateActiveRecalBanner(rawContent);
-    parseAndRenderNewChoices(rawContent);
-  }
-
-  // Clean narrative separation
-  const { cleanNarrative, receipts, optionsText } = splitTurnNarrativeAndReceipts(rawContent);
-
-  // 2. Render Single Active Scene Card
-  const card = document.createElement('div');
-  card.className = 'scene-card';
-
-  let receiptsHtml = '';
-  if (receipts.length > 0 || (!isLatest && optionsText)) {
-    let innerReceipts = '';
-    if (receipts.length > 0) {
-      innerReceipts += renderMarkdown(receipts.join('\n\n'));
-    }
-    if (!isLatest && optionsText) {
-      innerReceipts += `<div style="margin-top:10px; padding-top:8px; border-top:1px solid rgba(255,255,255,0.08);"><strong>Offered Turn Options:</strong>\n${renderMarkdown(optionsText)}</div>`;
-    }
-    receiptsHtml = `
+function createTurnArticle(turn, isLatest) {
+  const { cleanNarrative, receipts, optionsText } = splitTurnNarrativeAndReceipts(turn.content);
+  const { prose, action } = splitTurnHeading(cleanNarrative);
+  const label = turnNumber(turn) ? `Turn ${turnNumber(turn)}` : turn.name.replace(/\.md$/, '');
+  const title = campaignData.statusJson?.scene_anchor?.location;
+  const sceneTitle = typeof title === 'string' && title.trim() ? title : 'Current scene';
+  const article = document.createElement('article');
+  article.className = `scene-card ${isLatest ? 'current-scene' : 'history-scene'}`;
+  article.innerHTML = `
+    ${isLatest ? `
+      <div class="scene-frontispiece" id="latest-scene" tabindex="-1">
+        <p class="scene-turn">${escapeHtml(label)}</p>
+        <h2 class="scene-heading">${escapeHtml(sceneTitle)}</h2>
+      </div>` : `<h2 class="scene-heading">${escapeHtml(label)}</h2>`}
+    <div class="turn-content">${renderMarkdown(prose)}</div>
+    ${receipts.length || action || (!isLatest && optionsText) ? `
       <details class="turn-receipts-drawer">
-        <summary class="receipts-summary">🧾 View Turn Receipts & Receipts Log</summary>
-        <div class="receipts-body">${innerReceipts}</div>
-      </details>
-    `;
-  }
-
-  card.innerHTML = `
-    <div class="turn-header">${escapeHtml(turnData.name.replace('.md', '').replace(/_/g, ' ').toUpperCase())}</div>
-    <div class="turn-content">${renderMarkdown(cleanNarrative)}</div>
-    ${receiptsHtml}
+        <summary class="receipts-summary">Turn details</summary>
+        <div class="receipts-body">
+          ${action ? renderMarkdown(`### Player action\n\n${action}`) : ''}
+          ${renderMarkdown(receipts.join('\n\n'))}
+          ${!isLatest && optionsText ? renderMarkdown(`### Choices offered\n\n${optionsText}`) : ''}
+        </div>
+      </details>` : ''}
   `;
-  storyStream.appendChild(card);
-
-  // If viewing an archived past turn, show a notice banner
-  if (!isLatest) {
-    const banner = document.createElement('div');
-    banner.className = 'past-turn-banner';
-    banner.innerHTML = `
-      <span>📖 You are viewing an earlier turn record.</span>
-      <button id="banner-return-latest" class="action-btn primary small">Return to Active Turn ⏩</button>
-    `;
-    storyStream.appendChild(banner);
-    banner.querySelector('#banner-return-latest').addEventListener('click', () => {
-      currentTurnViewIndex = totalTurns - 1;
-      renderCurrentTurnView(turns);
-    });
+  if (isLatest) {
+    article.firstElementChild.append(document.getElementById('scene-landscape').content.cloneNode(true));
   }
+  return article;
+}
 
-  storyStream.scrollTop = 0;
+function splitTurnHeading(narrative) {
+  const body = narrative.replace(/^#\s+Turn\s+\d+\s*$/im, '').trim();
+  const response = body.match(/^##\s+Player Action[^\S\n]*\n([\s\S]*?)^##\s+GM Response[^\S\n]*$/im);
+  return response && response.index === 0
+    ? { prose: body.slice(response[0].length).trim(), action: response[1].trim() }
+    : { prose: body, action: '' };
 }
 
 function splitTurnNarrativeAndReceipts(rawContent) {
@@ -2452,7 +2386,7 @@ function updateActiveRecalBanner(text) {
   }
 
   const match = text.match(/Active RECAL:\s*([^\]\n]+?)(?:\s*-\s*Expires:\s*Turn\s*(\d+)|\]|\n|$)/i);
-  if (match && match[1].trim()) {
+  if (match && !/^(?:none|n\/a|[-—])?$/i.test(match[1].trim())) {
     const recalText = match[1].trim();
     const expiresTurn = match[2];
     recalBanner.classList.remove('hidden');
@@ -2616,7 +2550,6 @@ function appendCard(header, htmlContent, isPlayer = false) {
   card.appendChild(headerEl);
   card.appendChild(bodyEl);
   storyStream.appendChild(card);
-  storyStream.scrollTop = storyStream.scrollHeight;
   return bodyEl;
 }
 
@@ -2627,7 +2560,7 @@ function renderShadowChannelFeed(messages) {
   if (!feedEl) return;
   const list = Array.isArray(messages) ? messages : [];
   if (list.length === 0) {
-    feedEl.innerHTML = '<div class="empty-hint">No channel directives recorded yet. Send a directive below to steer the Active GM.</div>';
+    feedEl.innerHTML = '<div class="empty-hint">No channel directives recorded yet.</div>';
     return;
   }
   feedEl.innerHTML = list.map(m => {
@@ -2707,24 +2640,27 @@ async function updateSessionStatusView(campaign) {
   const activeEl = document.getElementById('session-active-status');
   const shadowEl = document.getElementById('session-shadow-status');
   if (!activeEl && !shadowEl) return;
+  if (activeEl) activeEl.textContent = 'Unavailable';
+  if (shadowEl) shadowEl.textContent = 'Unavailable';
 
   try {
     const res = await fetch(`${getLocalEngineOrigin()}/api/sessions/status?campaign=${encodeURIComponent(campaign || 'template_campaign')}`);
     if (!res.ok) return;
     const data = await res.json();
-    const sessions = data.sessions || [];
+    if (campaignSelect?.value !== campaign || !Array.isArray(data.sessions)) return;
+    const sessions = data.sessions;
     const active = sessions.find(s => s.role === 'active_gm');
     const shadow = sessions.find(s => s.role === 'shadow_narrator');
 
     if (activeEl) {
       activeEl.textContent = active
         ? `${active.provider} (${active.turns_since_compaction}/${active.compaction_interval_turns})`
-        : 'Stateless / Idle';
+        : 'No active session';
     }
     if (shadowEl) {
       shadowEl.textContent = shadow
         ? `${shadow.provider} (${shadow.turns_since_compaction}/${shadow.compaction_interval_turns})`
-        : 'Stateless / Idle';
+        : 'No active session';
     }
   } catch (err) {
     // Engine offline
@@ -2775,7 +2711,7 @@ async function updateShadowTelemetryAndCalibration(campaign) {
       if (statusEl) {
         const status = (calib.health_status || 'HEALTHY').toUpperCase();
         statusEl.textContent = status;
-        statusEl.style.color = status === 'HEALTHY' ? '#7ee787' : (status === 'WARNING' ? '#e3b341' : '#f85149');
+        statusEl.style.color = status === 'HEALTHY' ? 'var(--accent-green)' : (status === 'WARNING' ? 'var(--accent-amber)' : 'var(--accent-crimson)');
       }
 
       const dims = calib.dimension_averages || {};
@@ -2950,82 +2886,54 @@ function setupShadowNarrator() {
   }
 }
 
-// Resizable & Collapsible Action Dock
-function setupDockResizer() {
-  const resizer = document.getElementById('dock-resizer');
-  const actionDock = document.getElementById('action-dock');
-  const toggleCollapseBtn = document.getElementById('toggle-dock-collapse-btn');
-  if (!resizer || !actionDock) return;
+function setupReaderControls() {
+  const menu = document.getElementById('theme-menu');
+  const tools = document.getElementById('campaign-tools');
+  if (!document.body || !menu) return;
+  const palettes = Array.from(menu.querySelectorAll('input[name="palette"]'));
+  const motion = document.getElementById('ambient-motion');
+  const themeName = document.getElementById('theme-name');
+  const picker = document.getElementById('reading-theme');
 
-  const savedHeight = localStorage.getItem('cyoa_dock_height');
-  if (savedHeight) {
-    const h = parseInt(savedHeight, 10);
-    if (!isNaN(h) && h >= 100 && h <= window.innerHeight * 0.8) {
-      actionDock.style.maxHeight = `${h}px`;
-      document.documentElement.style.setProperty('--dock-max-height', `${h}px`);
+  function applyPreferences() {
+    const selected = palettes.find(input => input.checked);
+    document.body.dataset.readingTheme = selected.value;
+    document.body.dataset.motion = motion.checked ? 'on' : 'off';
+    themeName.textContent = selected.parentElement.textContent.trim();
+    picker.setAttribute('aria-label', 'Reading theme, ' + themeName.textContent);
+  }
+
+  try {
+    const saved = localStorage.getItem('whimsy_reading_theme');
+    const palette = palettes.find(input => input.value === saved);
+    if (palette) palette.checked = true;
+    motion.checked = localStorage.getItem('whimsy_ambient_motion') !== 'off';
+  } catch {
+    // Keep the HTML defaults when browser storage is unavailable.
+  }
+  applyPreferences();
+  menu.addEventListener('change', () => {
+    applyPreferences();
+    try {
+      localStorage.setItem('whimsy_reading_theme', document.body.dataset.readingTheme);
+      localStorage.setItem('whimsy_ambient_motion', document.body.dataset.motion);
+    } catch {
+      // The current reading session can still use both preferences.
     }
-  }
+  });
 
-  let isDragging = false;
-  let startY = 0;
-  let startHeight = 0;
-
-  function onPointerDown(e) {
-    isDragging = true;
-    startY = e.clientY !== undefined ? e.clientY : (e.touches && e.touches[0].clientY) || 0;
-    startHeight = actionDock.getBoundingClientRect().height;
-    if (document.body && document.body.style) {
-      document.body.style.userSelect = 'none';
-      document.body.style.cursor = 'row-resize';
-    }
-  }
-
-  function onPointerMove(e) {
-    if (!isDragging) return;
-    const clientY = e.clientY !== undefined ? e.clientY : (e.touches && e.touches[0].clientY) || 0;
-    const delta = startY - clientY;
-    const minH = 100;
-    const maxH = typeof window !== 'undefined' && window.innerHeight ? Math.floor(window.innerHeight * 0.75) : 400;
-    const newH = Math.max(minH, Math.min(maxH, startHeight + delta));
-    actionDock.style.maxHeight = `${newH}px`;
-    if (document.documentElement && document.documentElement.style) {
-      document.documentElement.style.setProperty('--dock-max-height', `${newH}px`);
-    }
-  }
-
-  function onPointerUp() {
-    if (!isDragging) return;
-    isDragging = false;
-    if (document.body && document.body.style) {
-      document.body.style.userSelect = '';
-      document.body.style.cursor = '';
-    }
-    const currentHeight = actionDock.getBoundingClientRect ? actionDock.getBoundingClientRect().height : 250;
-    if (typeof localStorage !== 'undefined' && localStorage.setItem) {
-      localStorage.setItem('cyoa_dock_height', Math.round(currentHeight));
-    }
-  }
-
-  if (resizer.addEventListener) {
-    resizer.addEventListener('mousedown', onPointerDown);
-    resizer.addEventListener('touchstart', onPointerDown, { passive: true });
-  }
-
-  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-    window.addEventListener('mousemove', onPointerMove);
-    window.addEventListener('mouseup', onPointerUp);
-    window.addEventListener('touchmove', onPointerMove, { passive: true });
-    window.addEventListener('touchend', onPointerUp);
-  }
-
-  if (toggleCollapseBtn) {
-    toggleCollapseBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const isCollapsed = actionDock.classList.toggle('dock-collapsed');
-      toggleCollapseBtn.textContent = isCollapsed ? '▲' : '▼';
-      toggleCollapseBtn.title = isCollapsed ? 'Expand Choices Dock' : 'Collapse Choices Dock';
+  document.getElementById('return-latest-btn').addEventListener('click', returnToLatest);
+  for (const panel of [menu, tools]) {
+    document.addEventListener('click', event => {
+      if (!panel.contains(event.target)) panel.open = false;
+    });
+    panel.addEventListener('focusout', event => {
+      if (event.relatedTarget && !panel.contains(event.relatedTarget)) panel.open = false;
     });
   }
+  tools.querySelectorAll('button').forEach(button => {
+    button.addEventListener('click', () => { tools.open = false; });
+  });
 }
 
 // Campaign Generation Modal Wizard
@@ -3105,7 +3013,7 @@ function setupNewCampaignWizard() {
         if (!optExists) {
           const opt = document.createElement('option');
           opt.value = newId;
-          opt.textContent = (data.title || newId).toUpperCase();
+          opt.textContent = data.title || newId;
           campaignSelect.appendChild(opt);
         }
         campaignSelect.value = newId;
@@ -3248,13 +3156,26 @@ function setupOnboardingAndShortcuts() {
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const panel = document.querySelector('.header-controls details[open]');
+        if (panel) {
+          panel.open = false;
+          panel.querySelector('summary').focus();
+          return;
+        }
+        if (sidebar?.classList && !sidebar.classList.contains('collapsed')) {
+          sidebar.classList.add('collapsed');
+          toggleSidebarBtn.setAttribute('aria-expanded', 'false');
+          if (sidebar.contains(document.activeElement)) toggleSidebarBtn.focus();
+        }
         modal?.classList?.add('hidden');
         settingsModal?.classList?.add('hidden');
         document.getElementById('new-campaign-modal')?.classList?.add('hidden');
         return;
       }
       const tag = (e.target && e.target.tagName || '').toLowerCase();
-      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (e.target?.isContentEditable || ['input', 'textarea', 'select'].includes(tag) ||
+          e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+          document.querySelector('.modal-overlay:not(.hidden), .header-controls details[open]')) return;
       if (/^[1-9]$/.test(e.key)) {
         const btn = document.querySelector(`.choice-btn[data-choice="${e.key}"]`);
         if (btn) btn.click();
@@ -3278,7 +3199,7 @@ function setupOnboardingAndShortcuts() {
 
 // Initialize new UI components
 setupStaticTabListeners();
-setupDockResizer();
+setupReaderControls();
 setupNewCampaignWizard();
 setupShadowNarrator();
 setupOnboardingAndShortcuts();

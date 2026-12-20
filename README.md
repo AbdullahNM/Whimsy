@@ -8,6 +8,15 @@ The design goal is simple: every turn is grounded, consequences persist, and no 
 
 ---
 
+## See Whimsy in play
+
+[Watch the 18-second gameplay demo (WebM)](docs/demo/whimsy.webm) or open [Whimsy-reader.html](docs/demo/Whimsy-reader.html), choose **Download raw file** on GitHub, then open the downloaded file in a browser. *The Sunken Road* uses scripted outcomes and simulated Shadow GM data. Reload to restart.
+
+<a href="docs/demo/whimsy.webm"><img src="docs/demo/desktop.webp" width="74%" alt="Watch The Bell at Dusk in Whimsy’s snowy Christmas theme"></a>
+<img src="docs/demo/mobile.webp" width="23%" alt="The same scene and choices on a phone in Fireblaze">
+
+Open **Tracker** for character stats and **Shadow GM**. Use the color swatch to switch themes or turn off **Ambient motion**. The reader also respects your system’s reduced motion setting.
+
 ## Features
 
 - **Story engine, not a chatbot** — turns are assembled from explicit rules, lore, and state, then persisted.

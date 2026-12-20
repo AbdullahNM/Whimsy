@@ -53,7 +53,7 @@ class TestBrowserRuntimeStaticBundle(unittest.TestCase):
 
         # Verify strategy is cache-first
         self.assertIn("caches.match", sw_content, "Service worker must implement cache checking")
-        self.assertIn("cyoa-engine-v17", sw_content, "Service worker cache name should reflect updated version")
+        self.assertIn("cyoa-engine-v19", sw_content, "Service worker cache name should reflect updated version")
 
         for asset in assets:
             if asset in ["./", ""]:

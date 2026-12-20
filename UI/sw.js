@@ -9,7 +9,7 @@
  * - Passes external cloud AI calls straight to network.
  */
 
-const CACHE_NAME = 'cyoa-engine-v17';
+const CACHE_NAME = 'cyoa-engine-v19';
 
 const ASSETS_TO_CACHE = [
   './',
@@ -33,7 +33,7 @@ const ASSETS_TO_CACHE = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(ASSETS_TO_CACHE);
+      return cache.addAll(ASSETS_TO_CACHE.map(asset => new Request(asset, { cache: 'reload' })));
     })
   );
   self.skipWaiting();
