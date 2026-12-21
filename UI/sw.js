@@ -9,7 +9,7 @@
  * - Passes external cloud AI calls straight to network.
  */
 
-const CACHE_NAME = 'cyoa-engine-v19';
+const CACHE_NAME = 'cyoa-engine-v20';
 
 const ASSETS_TO_CACHE = [
   './',

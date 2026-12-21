@@ -49,18 +49,25 @@
           <svg class="ui-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
           <span>Tracker</span>
         </button>
-        <select id="campaign-select" class="campaign-dropdown" aria-label="Select Campaign">
+        <select id="campaign-select" hidden>
           <option value="template_campaign" selected>Template Campaign</option>
         </select>
+        <details id="campaign-menu" class="reader-picker">
+          <summary id="reading-campaign"><span id="campaign-name">Template Campaign</span></summary>
+          <div class="picker-panel">
+            <fieldset id="campaign-options"><legend>Campaign</legend></fieldset>
+            <small id="campaign-switch-status" role="status" hidden></small>
+          </div>
+        </details>
       </div>
       <div class="header-controls">
         <button type="button" id="return-latest-btn" aria-label="Latest scene" title="Latest scene"><span>Latest scene</span> ↓</button>
-        <details id="theme-menu">
+        <details id="theme-menu" class="reader-picker">
           <summary id="reading-theme" aria-label="Reading theme">
             <span class="swatch" aria-hidden="true"></span>
             <span id="theme-name">Twilight</span>
           </summary>
-          <div class="theme-panel">
+          <div class="picker-panel theme-panel">
             <fieldset>
               <legend>Reading theme</legend>
               <label><input type="radio" name="palette" value="twilight" checked>Twilight</label>
@@ -332,7 +339,7 @@
 
           <section id="action-dock" aria-labelledby="choices-heading">
             <h2 id="choices-heading">What do you do?</h2>
-            <div id="choice-buttons-container" class="choice-grid"></div>
+            <div id="choice-buttons-container" class="choice-grid" tabindex="-1" role="group" aria-label="Story choices"></div>
 
             <!-- Dedicated RECAL Section -->
             <div class="recal-dock-section">
