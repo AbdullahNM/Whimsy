@@ -115,23 +115,6 @@ body {
   font-size: 14px;
 }
 
-.campaign-dropdown {
-  background: var(--bg-card);
-  border: 1px solid var(--border-color);
-  color: var(--gold-primary);
-  font-weight: 700;
-  letter-spacing: 1px;
-  padding: 4px 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  cursor: pointer;
-  outline: none;
-}
-
-.campaign-dropdown:hover {
-  border-color: var(--gold-primary);
-}
-
 .status-pill {
   font-size: 11px;
   padding: 3px 8px;
@@ -1217,11 +1200,6 @@ body {
     flex: 1;
   }
 
-  .campaign-dropdown {
-    font-size: 12px;
-    padding: 3px 6px;
-  }
-
   .header-right {
     order: 3;
     width: 100%;
@@ -1909,7 +1887,7 @@ body[data-reading-theme="campaign"] {
   flex: 1;
 }
 
-.campaign-dropdown, #reading-theme, #campaign-tools > summary, #return-latest-btn {
+.reader-picker > summary, #campaign-tools > summary, #return-latest-btn {
   background: transparent;
   color: var(--text-ivory);
   border: 0;
@@ -1920,14 +1898,7 @@ body[data-reading-theme="campaign"] {
   cursor: pointer;
 }
 
-.campaign-dropdown {
-  font: 600 1.2rem var(--font-serif);
-  letter-spacing: normal;
-  max-width: min(34rem, 100%);
-  min-width: 0;
-}
-
-.campaign-dropdown:focus-visible, .recal-input-row input:focus-visible {
+.recal-input-row input:focus-visible {
   outline: 2px solid var(--gold-primary);
   outline-offset: 2px;
 }
@@ -2121,7 +2092,7 @@ body[data-reading-theme="campaign"] {
     height: 100%;
   }
 
-  .campaign-dropdown, #reading-theme, #campaign-tools > summary, #return-latest-btn {
+  .reader-picker > summary, #campaign-tools > summary, #return-latest-btn {
     min-height: 44px;
   }
 
@@ -2138,7 +2109,7 @@ body[data-reading-theme="campaign"] {
     padding-inline: 4px;
   }
 
-  .campaign-dropdown, #reading-theme {
+  #reading-theme {
     max-width: 38vw;
     font-size: .8rem;
   }
@@ -2193,7 +2164,7 @@ body[data-reading-theme="campaign"] {
   letter-spacing: .06em;
 }
 
-.current-scene .turn-content > p:first-child::first-letter {
+:is(.current-scene, .retained-scene) .turn-content > p:first-child::first-letter {
   float: left;
   font: 400 3.35em/.93 var(--font-serif);
   padding: .035em .1em 0 0;
@@ -2248,17 +2219,11 @@ body[data-reading-theme="campaign"] {
     font-size: 1rem;
   }
 
-  .campaign-dropdown {
-    appearance: none;
-    text-overflow: ellipsis;
-    flex: 1;
-  }
-
   #reading-theme {
     width: 5.4rem;
   }
 
-  .campaign-dropdown, #reading-theme {
+  #reading-theme {
     padding: 0;
   }
 
@@ -2398,17 +2363,18 @@ body[data-reading-theme="fireblaze"] {
   display: none;
 }
 
-#reading-theme, #campaign-tools > summary, .campaign-dropdown {
+.reader-picker > summary, #campaign-tools > summary {
   background-color: var(--bg-card);
   border-radius: 14px;
   transition: background-color .18s ease;
 }
 
-#reading-theme:hover, #campaign-tools > summary:hover, .campaign-dropdown:hover {
+.reader-picker > summary:is(:hover, :active), .reader-picker[open] > summary, #campaign-tools > summary:hover {
   background-color: var(--bg-card-hover);
 }
 
-#reading-theme {
+.reader-picker > summary {
+  -webkit-tap-highlight-color: transparent;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2416,16 +2382,36 @@ body[data-reading-theme="fireblaze"] {
   width: auto;
 }
 
-#reading-theme::after {
+#campaign-menu {
+  min-width: 0;
+  max-width: min(34rem, 100%);
+}
+
+#reading-campaign {
+  font: 600 1.15rem var(--font-serif);
+}
+
+#campaign-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.reader-picker > summary::after {
   content: "";
-  width: 6px;
+  flex: 0 0 6px;
   height: 6px;
   border-right: 1.5px solid;
   border-bottom: 1.5px solid;
   transform: rotate(45deg) translateY(-2px);
+  transition: transform .16s ease;
 }
 
-.theme-panel, .tools-panel {
+.reader-picker[open] > summary::after {
+  transform: rotate(225deg) translateY(-2px);
+}
+
+.picker-panel, .tools-panel {
   position: absolute;
   right: clamp(8px, 3vw, 32px);
   top: calc(100% + 4px);
@@ -2438,8 +2424,17 @@ body[data-reading-theme="fireblaze"] {
   overflow-y: auto;
 }
 
-.theme-panel {
-  width: min(17rem, 95vw);
+.picker-panel {
+  width: min(19rem, calc(100vw - 24px));
+}
+
+#campaign-menu .picker-panel {
+  left: clamp(8px, 3vw, 32px);
+  right: auto;
+}
+
+.reader-picker[open] > .picker-panel {
+  animation: open-panel .16s ease-out;
 }
 
 .header-controls details[open] > div {
@@ -2450,16 +2445,18 @@ body[data-reading-theme="fireblaze"] {
   from { opacity: 0; transform: translateY(-5px); }
 }
 
-.theme-panel fieldset {
+.picker-panel fieldset {
   border: none;
 }
 
-.theme-panel legend {
+.picker-panel legend {
   padding: 6px 10px;
   font-weight: 600;
 }
 
-.theme-panel label {
+.picker-panel label {
+  overflow-wrap: anywhere;
+  transition: background-color .16s ease;
   display: flex;
   gap: 12px;
   align-items: center;
@@ -2470,15 +2467,33 @@ body[data-reading-theme="fireblaze"] {
   font-size: .9375rem;
 }
 
-.theme-panel label:hover, .theme-panel label:has(:checked) {
+.picker-panel label:is(:hover, :active, :has(:checked)) {
   background: var(--bg-card-hover);
 }
 
-.theme-panel label:focus-within {
+.picker-panel label:has(:focus-visible) {
   outline: 2px solid var(--gold-primary);
+  outline-offset: -2px;
+}
+
+.picker-panel input[type="radio"]:focus-visible { outline: none; }
+
+#campaign-options input {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+}
+
+.picker-panel label:has(:disabled) { cursor: wait; }
+
+#campaign-switch-status {
+  margin: 8px 10px 0;
+  color: var(--text-muted);
 }
 
 .swatch, .theme-panel input[type="radio"] {
+  flex: none;
   appearance: none;
   width: 21px;
   height: 21px;
@@ -2495,9 +2510,10 @@ body[data-reading-theme="fireblaze"] {
 .theme-panel [value="azure"] { --sample: #123861; --tint: #88e2ff; }
 .theme-panel [value="fireblaze"] { --sample: #822e22; --tint: #ffb373; }
 
-.theme-panel fieldset label:has(:checked)::after {
+.picker-panel fieldset label:has(:checked)::after {
   content: "✓";
   margin-left: auto;
+  flex: none;
   color: var(--gold-primary);
 }
 
@@ -2553,7 +2569,8 @@ body[data-reading-theme="fireblaze"] {
   #reading-theme { padding-inline: 7px; }
   #toggle-sidebar-btn { padding-inline: 4px; }
   .header-left, .header-controls { gap: 5px; }
-  .campaign-dropdown { padding-inline: 5px; }
+  #reading-campaign { font-size: .95rem; padding-inline: 8px; gap: 6px; }
+  #reading-theme { width: 44px; justify-content: center; }
   .sidebar:not(.collapsed) { width: min(100%, 390px); }
 }
 

@@ -16,6 +16,7 @@ for (const [campaignId, savedId] of [
         children: [],
         style: {},
         dataset: {},
+        classList: { add() {}, remove() {} },
         addEventListener() {},
         querySelector: () => null,
         appendChild(child) { this.children.push(child); }

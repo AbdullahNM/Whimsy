@@ -1,6 +1,9 @@
 let dirHandle = null;
 let currentTurn = 0;
 let selectedChoice = null;
+let resolvingTurnAction = false;
+let switchingCampaign = true;
+let loadingWorkspace = false;
 let campaignConfigs = {};
 let activeConfig = null;
 let gameplayManifest = {};
@@ -263,6 +266,8 @@ const choiceGrid = document.getElementById('choice-buttons-container');
 const recalInput = document.getElementById('recal-input');
 const submitActionBtn = document.getElementById('submit-action-btn');
 const campaignSelect = document.getElementById('campaign-select');
+const defaultSidebarTabs = [...document.querySelectorAll('.sidebar-tabs .tab-btn')]
+  .map(button => ({ id: button.dataset.tab, label: button.textContent }));
 
 // IndexedDB Directory Handle Persistence
 const DB_NAME = 'CYOA_ENGINE_DB';
@@ -397,7 +402,7 @@ async function loadInitialData() {
       campaignSelect.value = targetVal ?? '';
     }
 
-    applyActiveCampaignConfig();
+    renderCampaignPicker();
     await loadCampaignFromStorageOrManifest(targetVal);
 
     // Check for existing stored folder handle
@@ -434,11 +439,14 @@ async function loadInitialData() {
     }
   } catch (e) {
     console.error('Failed to load initial configs/manifest:', e);
+  } finally {
+    switchingCampaign = false;
+    updateCampaignPickerAvailability();
   }
 }
 
 async function attemptReconnect(handle) {
-  if (!handle) return false;
+  if (!handle || switchingCampaign || loadingWorkspace || resolvingTurnAction) return false;
   try {
     const perm = await handle.requestPermission({ mode: 'readwrite' });
     if (perm === 'granted') {
@@ -449,6 +457,7 @@ async function attemptReconnect(handle) {
         syncStatus.className = 'status-pill status-disconnected';
         return false;
       }
+      if (switchingCampaign || loadingWorkspace || resolvingTurnAction) return false;
       dirHandle = handle;
       syncStatus.textContent = handle.name;
       syncStatus.className = 'status-pill status-connected';
@@ -492,13 +501,15 @@ function renderInitialCampaignScene(campaignId) {
   storyStream.appendChild(card);
 
   readingScroll.scrollTop = 0;
-  renderAvailableChoices(campaignData.upcomingHooks);
+  updateActiveRecalBanner('');
+  const hooks = campaignData.upcomingHooks || '';
+  renderAvailableChoices(/\[OPTIONS(?: & TYPABLE REFERENCE)?\]/i.test(hooks) ? hooks : `[OPTIONS]\n${hooks}`);
 }
 
 function loadManifestDataIntoUI() {
   const selectedId = campaignSelect ? campaignSelect.value : '';
-  const campData = gameplayManifest[selectedId];
-  if (!campData) return;
+  const campData = gameplayManifest[selectedId] || {};
+  currentTurn = campData.status_json?.turn || 1;
 
   campaignData.status = campData.status || '';
   campaignData.relations = campData.relations || '';
@@ -517,9 +528,7 @@ function loadManifestDataIntoUI() {
   renderSchemaDrivenStatus(campaignData.statusJson, activeConfig, campData.status);
   renderRelations(campaignData.relationsJson, campData.relations);
   renderItems(campaignData.itemsJson, campData.items);
-  if (campaignData.ontologyJson) {
-    renderOntology(campaignData.ontologyJson);
-  }
+  renderOntology(campaignData.ontologyJson);
   renderIdeas(campaignData.narrativeSteering, campaignData.upcomingHooks);
   extractMetrics(campData.status, campData.items, campaignData.statusJson);
   populateLoreCategories();
@@ -530,6 +539,7 @@ function loadManifestDataIntoUI() {
   updateShadowNarratorView();
 
   if (campaignData.activeTurns.length > 0) {
+    if (!campData.status_json?.turn) currentTurn = Math.max(...campaignData.activeTurns.map(turnNumber)) + 1;
     renderStoryStream(campaignData.activeTurns);
   } else {
     renderInitialCampaignScene(selectedId);
@@ -570,7 +580,10 @@ async function hydrateCampaignFromLocalEngine(campaignId) {
 // Load campaign either from IndexedDB persistent store, live local engine, or bundled gameplay manifest (R3)
 async function loadCampaignFromStorageOrManifest(campaignId) {
   const selectedId = campaignId || (campaignSelect ? campaignSelect.value : 'template_campaign');
+  campaignData = {};
+  applyActiveCampaignConfig();
   const engineBundle = await hydrateCampaignFromLocalEngine(selectedId);
+  if (engineBundle && engineBundle.config !== activeConfig) applyActiveCampaignConfig();
   let savedCampaign = null;
   let savedTurns = [];
 
@@ -617,7 +630,7 @@ async function loadCampaignFromStorageOrManifest(campaignId) {
     renderSchemaDrivenStatus(campaignData.statusJson, activeConfig, campaignData.status);
     renderRelations(campaignData.relationsJson, campaignData.relations);
     renderItems(campaignData.itemsJson, campaignData.items);
-    if (campaignData.ontologyJson) renderOntology(campaignData.ontologyJson);
+    renderOntology(campaignData.ontologyJson);
     renderIdeas(campaignData.narrativeSteering, campaignData.upcomingHooks);
     extractMetrics(campaignData.status, campaignData.items, campaignData.statusJson);
     populateLoreCategories();
@@ -675,9 +688,9 @@ function applyActiveCampaignConfig() {
   });
 
   // 2. Render Dynamic Top Bar Metrics from Schema
-  if (topMetricsContainer && activeConfig.metrics) {
+  if (topMetricsContainer) {
     topMetricsContainer.innerHTML = '';
-    activeConfig.metrics.forEach(m => {
+    (activeConfig.metrics || []).forEach(m => {
       const safeId = escapeHtml(String(m.id || '').replace(/[^a-zA-Z0-9_-]/g, ''));
       const pill = document.createElement('span');
       pill.className = 'metric-pill';
@@ -688,37 +701,35 @@ function applyActiveCampaignConfig() {
   }
 
   // 3. Render Dynamic Sidebar Tabs from Schema
-  if (activeConfig.sidebar && activeConfig.sidebar.tabs) {
-    const tabsContainer = document.querySelector('.sidebar-tabs');
-    if (tabsContainer) {
-      tabsContainer.innerHTML = '';
-      const tabList = [...activeConfig.sidebar.tabs];
-      if (!tabList.some(t => t.id === 'shadow-tab')) {
-        tabList.push({ id: 'shadow-tab', label: 'Shadow GM' });
-      }
-      tabList.forEach((tab, idx) => {
-        const btn = document.createElement('button');
-        btn.className = idx === 0 ? 'tab-btn active' : 'tab-btn';
-        btn.dataset.tab = tab.id;
-        btn.textContent = tab.label;
-        btn.addEventListener('click', () => {
-          document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-          document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-          btn.classList.add('active');
-          const target = document.getElementById(tab.id);
-          if (target) target.classList.add('active');
-          if (tab.id === 'shadow-tab') updateShadowNarratorView();
-        });
-        tabsContainer.appendChild(btn);
-      });
-
-      // Ensure the first tab pane is active
-      const firstTab = activeConfig.sidebar.tabs[0];
-      if (firstTab) {
+  const tabsContainer = document.querySelector('.sidebar-tabs');
+  if (tabsContainer) {
+    tabsContainer.innerHTML = '';
+    const tabList = [...(activeConfig.sidebar?.tabs || defaultSidebarTabs)];
+    if (!tabList.some(t => t.id === 'shadow-tab')) {
+      tabList.push({ id: 'shadow-tab', label: 'Shadow GM' });
+    }
+    tabList.forEach((tab, idx) => {
+      const btn = document.createElement('button');
+      btn.className = idx === 0 ? 'tab-btn active' : 'tab-btn';
+      btn.dataset.tab = tab.id;
+      btn.textContent = tab.label;
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
         document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
-        const target = document.getElementById(firstTab.id);
+        btn.classList.add('active');
+        const target = document.getElementById(tab.id);
         if (target) target.classList.add('active');
-      }
+        if (tab.id === 'shadow-tab') updateShadowNarratorView();
+      });
+      tabsContainer.appendChild(btn);
+    });
+
+    // Ensure the first tab pane is active
+    const firstTab = tabList[0];
+    if (firstTab) {
+      document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+      const target = document.getElementById(firstTab.id);
+      if (target) target.classList.add('active');
     }
   }
 
@@ -1439,18 +1450,38 @@ if (toggleApiKeyVisBtn && apiKeyInput) {
   });
 }
 
-if (settingsBtn) {
-  settingsBtn.addEventListener('click', () => {
-    updateModelSettingsVisibility();
-    if (testConnResult) {
-      testConnResult.textContent = '';
-      testConnResult.className = 'connection-status-text';
-    }
-    settingsModal?.classList?.remove('hidden');
-  });
+let settingsReturnFocus;
+function openSettings(trigger) {
+  settingsReturnFocus = trigger;
+  updateModelSettingsVisibility();
+  if (testConnResult) {
+    testConnResult.textContent = '';
+    testConnResult.className = 'connection-status-text';
+  }
+  settingsModal?.classList.remove('hidden');
+  closeSettingsXBtn?.focus();
 }
-if (closeSettingsBtn) closeSettingsBtn.addEventListener('click', () => settingsModal?.classList?.add('hidden'));
-if (closeSettingsXBtn) closeSettingsXBtn.addEventListener('click', () => settingsModal?.classList?.add('hidden'));
+
+function closeSettings() {
+  if (!settingsModal || settingsModal.classList.contains('hidden')) return;
+  settingsModal.classList.add('hidden');
+  if (settingsReturnFocus?.getClientRects().length) settingsReturnFocus.focus({ preventScroll: true });
+}
+
+settingsBtn?.addEventListener('click', () => openSettings(document.querySelector('#campaign-tools > summary')));
+closeSettingsBtn?.addEventListener('click', closeSettings);
+closeSettingsXBtn?.addEventListener('click', closeSettings);
+settingsModal?.addEventListener('keydown', event => {
+  if (event.key !== 'Tab') return;
+  const controls = [...settingsModal.querySelectorAll('button, input, select, textarea, a[href]')]
+    .filter(control => !control.disabled && control.tabIndex >= 0 && control.getClientRects().length);
+  const first = controls[0];
+  const last = controls.at(-1);
+  if (event.shiftKey ? event.target === first : event.target === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+});
 if (saveSettingsBtn) {
   saveSettingsBtn.addEventListener('click', () => {
     const trimmedKey = (apiKeyInput && typeof apiKeyInput.value === 'string') ? apiKeyInput.value.trim() : '';
@@ -1467,7 +1498,7 @@ if (saveSettingsBtn) {
     if (tierElem) {
       localStorage.setItem('cyoa_narration_tier', tierElem.value);
     }
-    settingsModal?.classList?.add('hidden');
+    closeSettings();
     if (trimmedKey) {
       const qsStrip = document.getElementById('quickstart-strip');
       if (qsStrip) qsStrip.classList?.add('hidden');
@@ -1583,9 +1614,11 @@ if (importSaveBtn && importSaveFile) {
       const data = JSON.parse(text);
       await window.WhimsyStorage.importSave(data);
       showToast(`Imported save for ${data.campaignId || 'campaign'}!`, 'success');
-      await loadCampaignFromStorageOrManifest(data.campaignId);
-      if (campaignSelect && data.campaignId) campaignSelect.value = data.campaignId;
-      settingsModal.classList.add('hidden');
+      const imported = data.campaignId || campaignSelect.value;
+      if ([...campaignSelect.options].some(option => option.value === imported)) {
+        await switchCampaign(imported, { importedSave: true });
+      }
+      closeSettings();
     } catch (err) {
       showToast(`Import error: ${err.message}`, 'error');
     }
@@ -1593,17 +1626,68 @@ if (importSaveBtn && importSaveFile) {
 }
 
 
-// Campaign Switching
-if (campaignSelect) {
-  campaignSelect.addEventListener('change', async () => {
-    localStorage.setItem('cyoa_selected_campaign', campaignSelect.value);
-    await loadCampaignFromStorageOrManifest(campaignSelect.value);
-    applyActiveCampaignConfig();
-    if (dirHandle) {
-      loadWorkspace(dirHandle);
-    }
-  });
+const campaignMenu = document.getElementById('campaign-menu');
+
+function renderCampaignPicker() {
+  if (!document.body || !campaignMenu) return;
+  const current = campaignSelect.selectedOptions[0];
+  const summary = campaignMenu.querySelector('summary');
+  const name = current?.textContent || 'Choose campaign';
+  document.getElementById('campaign-name').textContent = name;
+  summary.title = name;
+  summary.setAttribute('aria-label', 'Campaign, ' + name);
+
+  const options = document.getElementById('campaign-options');
+  options.querySelectorAll('label').forEach(label => label.remove());
+  for (const option of campaignSelect.options) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    const text = document.createElement('span');
+    input.type = 'radio';
+    input.name = 'campaign-picker';
+    input.value = option.value;
+    input.checked = option.selected;
+    text.textContent = option.textContent;
+    label.append(input, text);
+    options.appendChild(label);
+  }
+  updateCampaignPickerAvailability();
 }
+
+function updateCampaignPickerAvailability() {
+  if (!document.body || !campaignMenu) return;
+  const status = document.getElementById('campaign-switch-status');
+  const message = resolvingTurnAction ? 'Finish the current turn to switch campaigns.' :
+    switchingCampaign || loadingWorkspace ? 'Loading campaign?' : '';
+  status.hidden = !message;
+  status.textContent = message;
+  campaignMenu.querySelectorAll('input').forEach(input => { input.disabled = Boolean(message); });
+}
+
+async function switchCampaign(id, { importedSave = false } = {}) {
+  const previous = campaignSelect.value;
+  if (switchingCampaign || loadingWorkspace || resolvingTurnAction || (id === previous && !importedSave)) return;
+  switchingCampaign = true;
+  campaignSelect.value = id;
+  renderCampaignPicker();
+  clearOfferedChoices();
+  try {
+    await loadCampaignFromStorageOrManifest(id);
+    if (dirHandle && !importedSave) await loadWorkspace(dirHandle);
+    localStorage.setItem('cyoa_selected_campaign', id);
+    recalInput.value = '';
+  } catch (error) {
+    campaignSelect.value = previous;
+    await loadCampaignFromStorageOrManifest(previous);
+    if (dirHandle) await loadWorkspace(dirHandle);
+    showToast(`Could not switch campaigns: ${error.message}`, 'error');
+  } finally {
+    switchingCampaign = false;
+    renderCampaignPicker();
+  }
+}
+
+campaignMenu?.addEventListener('change', event => switchCampaign(event.target.value));
 
 // Sidebar Controls: Toggle & Expand
 sidebar?.classList?.add('collapsed');
@@ -1768,8 +1852,11 @@ submitActionBtn.addEventListener('click', () => {
 });
 
 async function executeTurnAction(choiceNum, choiceText) {
-  if (submitActionBtn.disabled) return;
+  if (submitActionBtn.disabled || resolvingTurnAction || switchingCampaign || loadingWorkspace) return;
+  resolvingTurnAction = true;
+  updateCampaignPickerAvailability();
   submitActionBtn.disabled = true;
+  storyStream.querySelector('.retained-scene')?.remove();
   const resolvingTurn = currentTurn;
   const recal = recalInput.value.trim();
   const playerAction = recal ? `${choiceNum}. ${choiceText} [RECAL: ${recal}]` : `${choiceNum}. ${choiceText}`;
@@ -1782,6 +1869,7 @@ async function executeTurnAction(choiceNum, choiceText) {
   const loadingBody = appendCard(`Turn ${resolvingTurn} • Game Master`, '<p role="status"><em>Resolving your choice…</em></p>');
   loadingBody.parentElement.scrollIntoView({ block: 'nearest' });
   const pendingScrollTop = readingScroll.scrollTop;
+  const pendingFocus = document.activeElement;
 
   const selectedCampaign = campaignSelect ? campaignSelect.value : 'template_campaign';
   const tierSelect = document.getElementById('narration-tier-select');
@@ -1869,7 +1957,10 @@ async function executeTurnAction(choiceNum, choiceText) {
       campaignData.statusJson = outcome.next_state;
     }
 
-    renderStoryStream(campaignData.activeTurns, { followingPlay: true, pendingScrollTop });
+    const completionFocus = document.activeElement;
+    const movedFocus = completionFocus !== pendingFocus && completionFocus !== document.body;
+    const focusedChoice = movedFocus && choiceGrid.contains(completionFocus) ? completionFocus.dataset.choice : null;
+    renderStoryStream(campaignData.activeTurns, { followingPlay: true, pendingScrollTop, movedFocus });
 
     // Advance turn counter
     currentTurn = (outcome?.next_state?.turn) || (resolvingTurn + 1);
@@ -1916,9 +2007,16 @@ async function executeTurnAction(choiceNum, choiceText) {
 
     // Offer new choices from deterministic outcome or response
     renderAvailableChoices(response, outcome?.offered_choices, narration.tierUsed >= 2);
+    if (focusedChoice && document.activeElement === document.body) {
+      const equivalent = [...choiceGrid.children].find(btn => btn.dataset.choice === focusedChoice);
+      (equivalent || choiceGrid).focus({ preventScroll: true });
+    }
   } catch (err) {
     submitActionBtn.disabled = false;
     loadingBody.innerHTML = `<p style="color: var(--accent-crimson)"><strong>Resolution Error:</strong> ${escapeHtml(err.message)}</p>`;
+  } finally {
+    resolvingTurnAction = false;
+    updateCampaignPickerAvailability();
   }
 }
 
@@ -2029,12 +2127,8 @@ async function updateAndPersistState(text) {
   // Write updated state back to disk if folder is connected
   if (modified && dirHandle) {
     try {
-      let campaignHandle = dirHandle;
-      const selectedCampaign = campaignSelect ? campaignSelect.value : '';
-      try {
-        const campaignsDir = await dirHandle.getDirectoryHandle('CAMPAIGNS');
-        campaignHandle = await campaignsDir.getDirectoryHandle(selectedCampaign);
-      } catch(e) {}
+      const campaignHandle = await getWorkspaceCampaign(dirHandle, campaignSelect.value);
+      if (!campaignHandle) return;
 
       const gameplayDir = await campaignHandle.getDirectoryHandle('GAMEPLAY');
       if (campaignData.statusJson) {
@@ -2085,13 +2179,16 @@ function parseChoiceLines(text) {
 
 // File System Access & Multi-Campaign Workspace Loading with strict validation
 folderPickerBtn.addEventListener('click', async () => {
+  if (switchingCampaign || loadingWorkspace || resolvingTurnAction) return;
   if (!window.showDirectoryPicker) {
     alert("File System Access API is not supported in this browser (common on mobile browsers). You can continue playing seamlessly with built-in manifest data and local engine sync!");
     return;
   }
   try {
     const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    if (switchingCampaign || loadingWorkspace || resolvingTurnAction) return;
     const validation = await validateWorkspaceHandle(handle);
+    if (switchingCampaign || loadingWorkspace || resolvingTurnAction) return;
     if (!validation) {
       showToast("Selected folder does not contain a valid Whimsy workspace (missing CAMPAIGNS/ or campaign_config.json).", "error", 6000);
       syncStatus.textContent = 'Invalid Folder';
@@ -2103,8 +2200,8 @@ folderPickerBtn.addEventListener('click', async () => {
     syncStatus.textContent = dirHandle.name;
     syncStatus.className = 'status-pill status-connected';
     syncStatus.title = 'Workspace connected: ' + dirHandle.name;
-    await saveStoredHandle(dirHandle);
-    await loadWorkspace(dirHandle);
+    await loadWorkspace(handle);
+    await saveStoredHandle(handle);
     showToast(`Connected workspace: ${dirHandle.name}`, 'success');
   } catch (err) {
     if (err.name !== 'AbortError') {
@@ -2114,52 +2211,59 @@ folderPickerBtn.addEventListener('click', async () => {
   }
 });
 
-async function loadWorkspace(rootHandle) {
+async function getWorkspaceCampaign(rootHandle, id, discover = false) {
+  let campaignsDir = rootHandle;
   try {
-    let campaignHandle = rootHandle;
-    const selectedCampaign = campaignSelect ? campaignSelect.value : '';
-    
-    // Reset active turns immediately when loading a workspace/campaign
-    campaignData.activeTurns = [];
+    campaignsDir = await rootHandle.getDirectoryHandle('CAMPAIGNS');
+  } catch (error) {
+    if (error.name !== 'NotFoundError') throw error;
+  }
 
-    try {
-      const campaignsDir = await rootHandle.getDirectoryHandle('CAMPAIGNS');
-      
-      // Auto-discover all campaign folders containing a campaign_config.json
-      for await (const entry of campaignsDir.values()) {
-        if (entry.kind === 'directory' && !entry.name.startsWith('_') && !entry.name.startsWith('.')) {
-          try {
-            const confText = await readTextFile(entry, 'campaign_config.json');
-            const conf = JSON.parse(confText);
-            campaignConfigs[entry.name] = conf;
-
-            let exists = false;
-            for (let i = 0; i < campaignSelect.options.length; i++) {
-              if (campaignSelect.options[i].value === entry.name) {
-                exists = true;
-                break;
-              }
-            }
-            if (!exists) {
-              const opt = document.createElement('option');
-              opt.value = entry.name;
-              opt.textContent = conf.title || entry.name;
-              campaignSelect.appendChild(opt);
-            }
-          } catch(e) {}
-        }
-      }
-
-      campaignHandle = await campaignsDir.getDirectoryHandle(selectedCampaign);
-    } catch (e) {
-      // Direct campaign folder selected or root is already CAMPAIGNS
+  if (discover && campaignsDir !== rootHandle) {
+    for await (const entry of campaignsDir.values()) {
+      if (entry.kind !== 'directory' || /^[_.]/.test(entry.name)) continue;
       try {
-        campaignHandle = await rootHandle.getDirectoryHandle(selectedCampaign);
-      } catch(e2) {
-        // Fallback to rootHandle
+        const config = JSON.parse(await readTextFile(entry, 'campaign_config.json'));
+        campaignConfigs[entry.name] = config;
+        if (![...campaignSelect.options].some(option => option.value === entry.name)) {
+          campaignSelect.add(new Option(config.title || entry.name, entry.name));
+        }
+      } catch (error) {
+        console.warn('Could not read campaign configuration:', entry.name, error);
       }
     }
+    renderCampaignPicker();
+  }
 
+  try {
+    return await campaignsDir.getDirectoryHandle(id);
+  } catch (error) {
+    if (error.name !== 'NotFoundError') throw error;
+  }
+
+  if (campaignsDir === rootHandle) {
+    let directId = rootHandle.name;
+    try {
+      const config = JSON.parse(await readTextFile(rootHandle, 'campaign_config.json'));
+      directId = config.id || directId;
+    } catch (error) {
+      if (error.name !== 'NotFoundError') throw error;
+    }
+    if (directId === id) return rootHandle;
+  }
+  return null;
+}
+
+async function loadWorkspace(rootHandle) {
+  if (loadingWorkspace) return;
+  loadingWorkspace = true;
+  updateCampaignPickerAvailability();
+  try {
+    const selectedCampaign = campaignSelect.value;
+    const campaignHandle = await getWorkspaceCampaign(rootHandle, selectedCampaign, true);
+    if (!campaignHandle) return;
+
+    campaignData.activeTurns = [];
     // 1. Load GAMEPLAY (JSON + MD)
     try {
       const gameplayDir = await campaignHandle.getDirectoryHandle('GAMEPLAY');
@@ -2244,48 +2348,79 @@ async function loadWorkspace(rootHandle) {
 
   } catch (err) {
     console.error('Failed to load workspace:', err);
+  } finally {
+    loadingWorkspace = false;
+    updateCampaignPickerAvailability();
   }
 }
 
 function returnToLatest() {
+  storyStream.querySelector('.retained-scene')?.remove();
   const heading = document.getElementById('latest-scene');
   if (!heading) return;
   heading.scrollIntoView({ block: 'start' });
   heading.focus({ preventScroll: true });
 }
 
-function renderStoryStream(turns, { followingPlay = false, pendingScrollTop } = {}) {
+function renderStoryStream(turns, { followingPlay = false, pendingScrollTop, movedFocus } = {}) {
   if (!turns?.length) return;
   turns.sort((a, b) => turnNumber(a) - turnNumber(b));
   const latest = turns.at(-1);
   const earlier = turns.slice(0, -1);
   const oldHistory = storyStream.querySelector('.turn-history');
-  // A short scene can leave the tail of history visible even at the bottom.
-  const readingHistory = followingPlay && oldHistory?.open && readingScroll.scrollTop < pendingScrollTop &&
-    oldHistory.getBoundingClientRect().bottom > readingScroll.getBoundingClientRect().top;
+  const scrollTop = readingScroll.scrollTop;
+  const preservePosition = followingPlay && (scrollTop < pendingScrollTop - 2 || movedFocus);
+  const previousScene = storyStream.querySelector(':scope > :is(.current-scene, .welcome-card)');
+  const viewportTop = readingScroll.getBoundingClientRect().top;
+  const readingHistory = oldHistory?.open && oldHistory.getBoundingClientRect().bottom > viewportTop;
+  // Keep the previous scene mounted while a reader is still in it, even with history closed.
+  const retained = preservePosition && previousScene &&
+    (previousScene.contains(document.activeElement) ||
+      (!readingHistory && previousScene.getBoundingClientRect().bottom > viewportTop)) ? previousScene : null;
+  const retainedTop = retained?.getBoundingClientRect().top;
 
-  // Keep open history and its DOM when a new scene arrives during play.
   let history = followingPlay ? oldHistory : null;
   if (!history && earlier.length) {
     history = document.createElement('details');
     history.className = 'turn-history';
     history.innerHTML = '<summary></summary>';
+    history.addEventListener('toggle', () => {
+      if (history.open) {
+        const scene = storyStream.querySelector('.retained-scene');
+        if (scene && scene.dataset.archived === 'true' && !scene.contains(document.activeElement)) {
+          scene.remove();
+        }
+      }
+    });
   }
 
-  storyStream.querySelectorAll(':scope > .scene-card').forEach(card => card.remove());
+  storyStream.querySelectorAll(':scope > .scene-card').forEach(card => {
+    if (card !== retained) card.remove();
+  });
+  if (retained) {
+    retained.querySelector('#latest-scene')?.removeAttribute('id');
+    retained.dataset.archived = String(retained.classList.contains('current-scene'));
+    retained.classList.remove('current-scene');
+    retained.classList.add('retained-scene');
+  }
   if (!followingPlay) oldHistory?.remove();
   if (history) {
     history.querySelector('summary').textContent = `Earlier turns (${earlier.length})`;
     earlier.slice(history.children.length - 1).forEach(turn => {
       history.appendChild(createTurnArticle(turn, false));
     });
-    if (!history.isConnected) storyStream.appendChild(history);
+    if (!history.isConnected) storyStream.prepend(history);
   }
   storyStream.appendChild(createTurnArticle(latest, true));
 
   updateActiveRecalBanner(latest.content);
   if (followingPlay) {
-    if (!readingHistory) returnToLatest();
+    if (preservePosition) {
+      const offset = retained ? retained.getBoundingClientRect().top - retainedTop : 0;
+      readingScroll.scrollTop = scrollTop + offset;
+    } else {
+      returnToLatest();
+    }
   } else {
     renderAvailableChoices(latest.content);
     readingScroll.scrollTop = 0;
@@ -2513,12 +2648,8 @@ function extractMetrics(statusText, itemsText = '', statusJson = null) {
 
 async function saveTurnToDisk(turnNum, playerAction, gmResponse) {
   try {
-    let campaignHandle = dirHandle;
-    const selectedCampaign = campaignSelect ? campaignSelect.value : '';
-    try {
-      const campaignsDir = await dirHandle.getDirectoryHandle('CAMPAIGNS');
-      campaignHandle = await campaignsDir.getDirectoryHandle(selectedCampaign);
-    } catch(e) {}
+    const campaignHandle = await getWorkspaceCampaign(dirHandle, campaignSelect.value);
+    if (!campaignHandle) return;
 
     const turnsDir = await campaignHandle.getDirectoryHandle('TURNS');
     const activeDir = await turnsDir.getDirectoryHandle('ACTIVE');
@@ -2923,14 +3054,52 @@ function setupReaderControls() {
   });
 
   document.getElementById('return-latest-btn').addEventListener('click', returnToLatest);
-  for (const panel of [menu, tools]) {
+  for (const panel of [campaignMenu, menu, tools].filter(Boolean)) {
     document.addEventListener('click', event => {
-      if (!panel.contains(event.target)) panel.open = false;
+      if (!panel.contains(event.target)) {
+        if (panel.open && (panel.contains(document.activeElement) || document.activeElement === document.body)) {
+          panel.querySelector('summary').focus({ preventScroll: true });
+        }
+        panel.open = false;
+      }
     });
     panel.addEventListener('focusout', event => {
       if (event.relatedTarget && !panel.contains(event.relatedTarget)) panel.open = false;
     });
   }
+
+  for (const panel of [campaignMenu, menu].filter(Boolean)) {
+    const summary = panel.querySelector('summary');
+    panel.addEventListener('click', event => {
+      if (event.target.matches('input[type="radio"]')) {
+        panel.open = false;
+        summary.focus({ preventScroll: true });
+      }
+    });
+    panel.addEventListener('keydown', event => {
+      if (event.key === 'Enter' && event.target.matches('input[type="radio"]')) {
+        event.preventDefault();
+        event.target.click();
+        return;
+      }
+      const keys = ['ArrowDown', 'ArrowUp', 'ArrowRight', 'ArrowLeft', 'Home', 'End'];
+      if (!keys.includes(event.key) || !event.target.matches('summary, input[type="radio"]')) return;
+      event.preventDefault();
+      const items = [...panel.querySelectorAll('input[type="radio"]:enabled')];
+      if (event.target === summary) {
+        panel.open = true;
+        (event.key === 'End' ? items.at(-1) : event.key === 'Home' ? items[0] :
+          items.find(input => input.checked))?.focus();
+      } else {
+        const index = items.indexOf(event.target);
+        const step = ['ArrowUp', 'ArrowLeft'].includes(event.key) ? -1 : 1;
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 :
+          (index + step + items.length) % items.length;
+        items[next]?.focus();
+      }
+    });
+  }
+
   tools.querySelectorAll('button').forEach(button => {
     button.addEventListener('click', () => { tools.open = false; });
   });
@@ -3016,15 +3185,7 @@ function setupNewCampaignWizard() {
           opt.textContent = data.title || newId;
           campaignSelect.appendChild(opt);
         }
-        campaignSelect.value = newId;
-        localStorage.setItem('cyoa_selected_campaign', newId);
-      }
-
-      applyActiveCampaignConfig();
-      if (dirHandle) {
-        await loadWorkspace(dirHandle);
-      } else {
-        renderInitialCampaignScene(newId);
+        await switchCampaign(newId);
       }
       closeModal();
       form.reset();
@@ -3120,15 +3281,13 @@ function setupOnboardingAndShortcuts() {
   if (openSettingsFromGuide) {
     openSettingsFromGuide.addEventListener('click', () => {
       closeOnboarding(true);
-      updateModelSettingsVisibility();
-      settingsModal?.classList?.remove('hidden');
+      openSettings(document.querySelector('#campaign-tools > summary'));
     });
   }
 
   if (qsSettingsBtn) {
     qsSettingsBtn.addEventListener('click', () => {
-      updateModelSettingsVisibility();
-      settingsModal?.classList?.remove('hidden');
+      openSettings(qsSettingsBtn);
     });
   }
   if (qsGuideBtn) qsGuideBtn.addEventListener('click', () => openOnboarding(1));
@@ -3156,10 +3315,14 @@ function setupOnboardingAndShortcuts() {
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
-        const panel = document.querySelector('.header-controls details[open]');
+        if (settingsModal && !settingsModal.classList.contains('hidden')) {
+          closeSettings();
+          return;
+        }
+        const panel = document.querySelector('#top-bar details[open]');
         if (panel) {
           panel.open = false;
-          panel.querySelector('summary').focus();
+          panel.querySelector('summary').focus({ preventScroll: true });
           return;
         }
         if (sidebar?.classList && !sidebar.classList.contains('collapsed')) {
@@ -3168,14 +3331,13 @@ function setupOnboardingAndShortcuts() {
           if (sidebar.contains(document.activeElement)) toggleSidebarBtn.focus();
         }
         modal?.classList?.add('hidden');
-        settingsModal?.classList?.add('hidden');
         document.getElementById('new-campaign-modal')?.classList?.add('hidden');
         return;
       }
       const tag = (e.target && e.target.tagName || '').toLowerCase();
       if (e.target?.isContentEditable || ['input', 'textarea', 'select'].includes(tag) ||
           e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
-          document.querySelector('.modal-overlay:not(.hidden), .header-controls details[open]')) return;
+          document.querySelector('.modal-overlay:not(.hidden), #top-bar details[open]')) return;
       if (/^[1-9]$/.test(e.key)) {
         const btn = document.querySelector(`.choice-btn[data-choice="${e.key}"]`);
         if (btn) btn.click();
